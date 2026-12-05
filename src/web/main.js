@@ -1,0 +1,623 @@
+import { $, el, debounce, toast, openMenu, closeMenu, confirmDialog, fmtTime } from "./dom.js";
+import { loadIcons, setIcon } from "./icons.js";
+import { api } from "./api.js";
+import {
+  state, tab, project, on, commit, undo, loadWorkspace, openTab, switchTab, closeTab, blankProject, setPref,
+  castEntry, castInfo, addSpeaker, speakerColor, voiceForSegment, flushSave,
+} from "./store.js";
+import { setVoices, getVoice, voiceSummary } from "./voice-model.js";
+import { Player } from "./player.js";
+import {
+  initEditor, renderScript, refreshRow, renderSelection, setCurrent, setPlaying, setLineState, selectedIds, selectAll, clearSelection,
+  insertAfter, insertSegments, setSpeaker, deleteLines, toggleLines, repeatBlock, pauseMenu,
+} from "./editor.js";
+import { initCast, renderCast, setSpeakerVoice, ensureSpeakerForNewProject } from "./cast.js";
+import { initInspector, renderInspector, inspectorEditing, focusInspectorField } from "./inspector.js";
+import { initVoicePicker, openVoicePicker } from "./voice-picker.js";
+import { initComposer, openComposer, closeComposer, composerOpen, addDraft, previewText, highlightDraft } from "./composer.js";
+import { initDialogs, openExport, openLibrary, openTemplates, openHelp, openDisplay, makeCue, saveProjectFile, exporting } from "./dialogs.js";
+import { migrateProject, estimateProjectSeconds } from "../shared/project.js";
+
+const SAMPLE_DIALOGUE = `W: Hi Tom. Did you finish the history project?
+M: Almost. I still need to add the timeline and a few pictures.
+W: Do you want to work on it together after class? The library is open until six.
+M: That would be great. Could you bring your laptop? Mine is being repaired.
+W: Sure. Let's meet at the front desk at four thirty.
+M: Perfect. See you then.`;
+const SAMPLE_READING = `The first thing you notice in the old town is the sound of the tram. It rolls slowly past the flower market, ringing its bell at every corner.
+
+Most visitors follow the river. Along the water there are small cafés, a bookshop that has been open for ninety years, and a bridge where people stop to watch the boats.
+
+If you have time, walk to the end of the street. There is a record shop there that still plays music on a turntable by the door.`;
+
+const player = new Player({ resolve: (segment) => resolveClip(segment) });
+const filePlayer = new Audio();
+const ctx = {
+  player,
+  playLine, playFrom, playSelection, playSegments, audition, stopAudition, playFile,
+  pickVoice: openVoicePicker, pickLineVoice, pickVoiceForLines, addSpeakerFlow,
+  setSpeaker, insertCue, insertSegments: (segments) => insertSegments(segments, { position: "after" }),
+  openLibrary, openExport, focusInspector, undo: () => doUndo(-1), setEngine, refreshSelection, afterInsert, renderTabs,
+  applyDisplay, pickDocument, repeatBlock,
+};
+
+// ---- clip requests -------------------------------------------------------------------------------------
+function resolveClip(segment) {
+  const target = project();
+  const settings = { ...target.settings };
+  if (player.scope === "picker") settings.speechMode = "online";
+  const voice = segment.type === "speech" ? voiceForSegment(segment, target) : "";
+  return { settings, segment: { ...segment, voice }, voice: getVoice(voice) || (voice ? { shortName: voice } : undefined) };
+}
+
+// ---- rendering ----------------------------------------------------------------------------------------
+function renderAll() {
+  renderTabs();
+  renderHeader();
+  renderCast();
+  renderScript();
+  renderInspector();
+  renderStats();
+}
+function renderTabs() {
+  const host = $("projectList");
+  host.textContent = "";
+  for (const item of state.tabs) {
+    const name = el("span", { class: "name", text: item.project.name || "未命名" });
+    const close = el("button", { class: "icon-btn ghost small close", type: "button", title: "关闭", "aria-label": `关闭 ${item.project.name}`, html: "" });
+    setIcon(close, "close");
+    const button = el("div", { class: `project-item${item.id === state.activeId ? " active" : ""}`, role: "button", tabindex: "0", title: item.filePath || item.project.name }, [name, close]);
+    button.addEventListener("click", (event) => { if (event.target.closest(".close")) return requestClose(item.id); switchTab(item.id); });
+    button.addEventListener("auxclick", (event) => { if (event.button === 1) requestClose(item.id); });
+    button.addEventListener("keydown", (event) => { if (event.key === "Enter") switchTab(item.id); });
+    host.append(button);
+  }
+}
+async function requestClose(id) {
+  const item = state.tabs.find((entry) => entry.id === id);
+  if (!item) return;
+  if (item.project.segments.length && item.dirty) {
+    const ok = await confirmDialog({ title: `关闭「${item.project.name}」？`, body: "关闭后它会从左侧列表中移除。如需保留，请先按 Ctrl+S 保存为工程文件。", ok: "关闭", danger: true });
+    if (!ok) return;
+  }
+  closeTab(id);
+}
+function renderHeader() {
+  const target = project();
+  if (document.activeElement !== $("projectTitle")) $("projectTitle").value = target.name;
+  document.title = `${target.name} · 声序`;
+  for (const button of $("engineSwitch").querySelectorAll("button")) button.setAttribute("aria-pressed", String(button.dataset.engine === target.settings.speechMode));
+  for (const button of $("modeSwitch").querySelectorAll("button")) button.setAttribute("aria-pressed", String(button.dataset.mode === target.settings.scriptMode));
+  $("quickStart").placeholder = target.settings.scriptMode === "reading"
+    ? "把要朗读的文章粘贴到这里，空行分段……"
+    : "W: Hi Tom, did you finish the history project?\nM: Almost. I still need to add the timeline.\nW: Do you want to work on it together after class?";
+  renderSaveState();
+  renderHealth();
+}
+const renderStats = debounce(() => {
+  const target = project();
+  const speech = target.segments.filter((segment) => segment.type === "speech" && segment.enabled !== false).length;
+  $("scriptStats").textContent = `${speech} 句 · ${target.cast.length} 个角色`;
+  $("durationEstimate").textContent = `约 ${fmtTime(target.segments.length ? estimateProjectSeconds(target) : 0)}`;
+}, 120);
+function renderSaveState() {
+  const value = state.saveState;
+  const node = $("saveState");
+  node.textContent = value === "saving" ? "正在保存…" : value === "error" ? "自动保存失败" : tab().filePath ? `已保存 · ${tab().fileName}` : "已自动保存";
+  node.classList.toggle("dirty", value === "error");
+}
+
+on("change", ({ kind, ids, history } = {}) => {
+  renderStats();
+  if (kind === "text") return;
+  if (kind === "line" && ids && !history) {
+    for (const id of ids) refreshRow(id);
+    if (!inspectorEditing) renderInspector();
+    return;
+  }
+  if (kind === "name") { renderTabs(); return; }
+  if (kind === "settings") { renderHeader(); renderInspector(); return; }
+  renderScript();
+  renderCast();
+  renderHeader();
+  if (!inspectorEditing) renderInspector();
+  renderTabs(); // structural edits can rename the draft (auto-title on first paste, undo)
+});
+on("switch", () => {
+  player.stop();
+  if (composerOpen()) closeComposer();
+  $("findInput").value = tab().ui.find || "";
+  renderAll();
+});
+on("tabs", renderTabs);
+on("current", () => renderInspector());
+on("save", renderSaveState);
+
+// ---- display ------------------------------------------------------------------------------------------
+const darkQuery = matchMedia("(prefers-color-scheme: dark)");
+function applyDisplay() {
+  const theme = state.prefs.theme === "system" ? (darkQuery.matches ? "dark" : "light") : state.prefs.theme;
+  document.body.dataset.theme = theme;
+  document.body.dataset.scriptFont = state.prefs.scriptFont;
+  document.body.style.setProperty("--script-size", `${state.prefs.editorFontSize}px`);
+  $("app").classList.toggle("sidebar-hidden", state.prefs.sidebarHidden);
+  $("speedSelect").value = String(state.prefs.speed);
+  player.setSpeed(state.prefs.speed);
+  $("followBtn").setAttribute("aria-pressed", String(state.prefs.follow));
+}
+darkQuery.addEventListener?.("change", applyDisplay);
+
+// ---- playback -----------------------------------------------------------------------------------------
+function playSegments(segments, options = {}) {
+  filePlayer.pause();
+  playbackScope = options;
+  return player.play(segments, options);
+}
+let playbackScope = {};
+function playLine(id) {
+  const segment = project().segments.find((item) => item.id === id);
+  if (!segment) return;
+  if (player.state !== "idle" && player.scope === "line" && player.items[0]?.id === id) { player.stop(); return; }
+  if (segment.type === "speech" && !segment.text.trim()) { toast("这一句还没有内容"); return; }
+  playSegments([{ ...segment, enabled: true }], { scope: "line", gaps: false });
+}
+function playFrom(id = null) {
+  const target = project();
+  const start = id || null;
+  if (!playSegments(target.segments, { scope: "project", start })) toast("没有可以播放的内容");
+}
+function playSelection() {
+  const ids = new Set(selectedIds());
+  playSegments(project().segments.filter((segment) => ids.has(segment.id)), { scope: "selection" });
+}
+function audition({ voice, text }, onDone) {
+  playSegments([{ id: "audition", type: "speech", text, voice, rate: 0, pitch: 0, volume: 0, repeat: 1, enabled: true, pauseBefore: 0, pauseAfter: 0 }], { scope: "picker", gaps: false });
+  const off = (event) => { if (event.detail.state === "idle") { player.removeEventListener("state", off); onDone?.(); } };
+  player.addEventListener("state", off);
+}
+function stopAudition() { if (player.scope === "picker") player.stop(); }
+function playFile(url, name) {
+  player.stop();
+  filePlayer.src = url;
+  filePlayer.play().catch(() => {});
+  $("npSpeaker").textContent = "成品";
+  $("npText").textContent = name;
+  const stop = toast(`正在播放 ${name}`, { actions: [{ label: "停止", run: () => filePlayer.pause() }], timeout: 60000 });
+  filePlayer.onended = () => stop();
+}
+
+player.addEventListener("queue", (event) => buildTimeline(event.detail.items));
+player.addEventListener("item", (event) => {
+  const { item, index } = event.detail;
+  const scope = player.scope;
+  const segment = item.segment;
+  if (scope === "draft") highlightDraft(item.id);
+  else if (scope !== "picker") setPlaying(item.id);
+  if (segment.type === "speech") {
+    $("npSpeaker").textContent = segment.speaker || "";
+    $("npSpeaker").style.setProperty("--spk", scope === "draft" || scope === "picker" ? "var(--accent)" : speakerColor(segment.speaker));
+    $("npText").textContent = item.pass > 0 ? `（第 ${item.pass + 1} 遍）${segment.text}` : segment.text;
+  } else {
+    $("npSpeaker").textContent = segment.type === "silence" || item.kind === "gap" ? "停顿" : segment.type === "beep" ? "提示音" : "音乐";
+    $("npSpeaker").style.removeProperty("--spk");
+    $("npText").textContent = item.kind === "gap" ? `${(item.ms / 1000).toFixed(1)} 秒` : segment.fileName || segment.title || "";
+  }
+  for (const [i, node] of timelineNodes.entries()) { node.classList.toggle("active", i === index); node.classList.toggle("done", i < index); }
+});
+player.addEventListener("state", (event) => {
+  const value = event.detail.state;
+  const button = $("playBtn");
+  setIcon(button, value === "playing" || value === "loading" ? "pause" : "play");
+  button.classList.toggle("loading", value === "loading");
+  button.setAttribute("aria-label", value === "playing" || value === "loading" ? "暂停" : "播放");
+  $("npState").textContent = value === "loading" ? "正在合成…" : value === "paused" ? "已暂停" : "";
+  setIcon($("playAll"), player.scope === "project" && value !== "idle" ? "stop" : "play");
+  $("playAll").lastChild.textContent = player.scope === "project" && value !== "idle" ? "停止试听" : "试听整稿";
+  $("draftListen").lastChild.textContent = player.scope === "draft" && value !== "idle" ? "停止试听" : "试听草稿";
+  if (value === "loading" && player.playingItem == null) {
+    const item = player.items[player.index];
+    if (item && player.scope !== "picker" && player.scope !== "draft") setLineState(item.id, "loading");
+  } else for (const item of player.items) setLineState(item.id, "");
+  if (value === "idle") {
+    setPlaying(null); highlightDraft(null);
+    $("npSpeaker").textContent = "";
+    $("npText").textContent = "已停止。按空格从当前句播放，F5 从头播放";
+  }
+  tick();
+});
+player.addEventListener("end", () => {
+  refreshHealth();
+  $("npText").textContent = "播放完毕。按空格或 ▶ 再听一遍";
+  $("npSpeaker").textContent = "";
+});
+player.addEventListener("empty", () => toast("没有可以播放的内容"));
+player.addEventListener("error", (event) => {
+  const { error, item } = event.detail;
+  const online = /^ONLINE_/.test(error.code || "");
+  if (item && player.scope !== "draft" && player.scope !== "picker") setLineState(item.id, "error", error.message);
+  const resumeId = item?.id;
+  const scope = player.scope;
+  toast(online ? "在线语音暂时不可用" : `试听失败：${error.message}`, {
+    error: true,
+    detail: online ? error.message : "",
+    actions: online && project().settings.speechMode === "online" && scope !== "picker"
+      ? [{ label: "改用离线校听继续", run: () => { setEngine("offline"); if (scope === "project" && resumeId) playFrom(resumeId); else if (scope === "line" && resumeId) playLine(resumeId); } }]
+      : [],
+    timeout: 12000,
+  });
+  if (online) refreshHealth();
+});
+
+let timelineNodes = [];
+function buildTimeline(items) {
+  const track = $("timelineTrack");
+  track.textContent = "";
+  timelineNodes = [];
+  const total = items.reduce((sum, item) => sum + item.seconds + ((item.before || 0) + (item.after || 0)) / 1000, 0) || 1;
+  for (const item of items) {
+    const seconds = item.seconds + ((item.before || 0) + (item.after || 0)) / 1000;
+    const node = el("i", { class: item.kind === "gap" ? "gap" : "", style: { width: `calc(${(seconds / total) * 100}% - 2px)` } });
+    if (item.segment.type === "speech" && player.scope !== "picker") node.style.setProperty("--seg", player.scope === "draft" ? "var(--accent)" : speakerColor(item.segment.speaker));
+    timelineNodes.push(node);
+    track.append(node);
+  }
+  $("timeline").classList.toggle("empty", !items.length);
+  $("clockTotal").textContent = fmtTime(total);
+}
+let ticking = false;
+function tick() {
+  if (ticking) return;
+  ticking = true;
+  const loop = () => {
+    const playing = player.state !== "idle" && player.totalSeconds() > 0;
+    const total = playing ? player.totalSeconds() : (project()?.segments.length ? estimateProjectSeconds(project()) : 0);
+    const elapsed = playing ? player.elapsedSeconds() : 0;
+    $("clockNow").textContent = fmtTime(elapsed);
+    $("clockTotal").textContent = fmtTime(total);
+    $("timelineHead").style.left = `${total ? Math.min(100, (elapsed / total) * 100) : 0}%`;
+    if (player.state === "idle" || player.state === "paused") { ticking = false; return; }
+    requestAnimationFrame(loop);
+  };
+  requestAnimationFrame(loop);
+}
+
+// ---- voice helpers --------------------------------------------------------------------------------------
+function pickLineVoice(id) {
+  const target = project();
+  const segment = target.segments.find((item) => item.id === id);
+  if (!segment) return;
+  const count = target.segments.filter((item) => item.type === "speech" && item.speaker === segment.speaker).length;
+  openVoicePicker({
+    title: "为这一句换个声音",
+    subtitle: segment.text.slice(0, 80),
+    current: voiceForSegment(segment, target),
+    sample: segment.text.slice(0, 220),
+    scope: count > 1 ? { label: `应用到「${segment.speaker}」的全部 ${count} 句`, checked: false } : { label: `设为「${segment.speaker}」的声音`, checked: true },
+    onPick: (voice, { scope }) => {
+      if (scope) setSpeakerVoice(segment.speaker, voice);
+      else commit((p) => { p.segments.find((item) => item.id === id).voice = voice; }, { kind: "line", ids: [id] });
+    },
+  });
+}
+function pickVoiceForLines(ids) {
+  openVoicePicker({
+    title: `为所选 ${ids.length} 句换声音`, subtitle: "只修改这些句子，不影响角色的默认声音",
+    current: "", sample: project().segments.find((segment) => segment.id === ids[0])?.text.slice(0, 200) || "",
+    onPick: (voice) => { const set = new Set(ids); commit((p) => { for (const segment of p.segments) if (set.has(segment.id)) segment.voice = voice; }, { kind: "line", ids }); },
+  });
+}
+async function addSpeakerFlow(ids = []) {
+  const input = el("input", { value: "", placeholder: "例如：Tom、Mary、主持人、W", maxlength: "32", style: { width: "100%", marginTop: "6px" } });
+  const body = el("div", {}, [el("div", { text: "角色名称（会显示在每句台词前面）" }), input]);
+  const promise = confirmDialog({ title: "添加角色", body, ok: "添加" });
+  setTimeout(() => input.focus(), 30);
+  input.addEventListener("keydown", (event) => { if (event.key === "Enter") { event.preventDefault(); $("confirmOk").click(); } });
+  if (!(await promise)) return;
+  const name = input.value.trim();
+  if (!name) return;
+  let entry;
+  commit((p) => {
+    entry = castEntry(name, p) || addSpeaker(name, { texts: p.segments.filter((segment) => ids.includes(segment.id)).map((segment) => segment.text), target: p });
+    const set = new Set(ids);
+    for (const segment of p.segments) if (set.has(segment.id) && segment.type === "speech") { segment.speaker = entry.name; segment.voice = entry.voice; }
+  }, { kind: "cast" });
+  toast(`已添加角色「${entry.name}」`, { detail: `声音：${voiceSummary(entry.voice).name} · ${voiceSummary(entry.voice).meta}`, actions: [{ label: "换声音", run: () => document.querySelector(`.cast-card[data-name="${CSS.escape(entry.name)}"] .voice-btn`)?.click() }] });
+}
+
+// ---- misc actions ---------------------------------------------------------------------------------------
+function setEngine(mode) {
+  if (project().settings.speechMode === mode) return;
+  player.stop();
+  commit((p) => { p.settings.speechMode = mode; }, { kind: "settings" });
+  toast(mode === "offline" ? "已切换到离线校听" : "已切换到在线语音", { detail: mode === "offline" ? "使用本机机械音检查台词、角色和停顿；正式导出前请切回在线" : "使用微软自然语音试听和导出" });
+  renderHealth();
+}
+function insertCue(type, index = null) {
+  if (type === "music") return openLibrary("music");
+  const segment = makeCue(type);
+  const target = project();
+  const at = index ?? target.segments.findIndex((item) => item.id === tab().ui.current);
+  commit((p) => { p.segments.splice(at >= 0 ? at + 1 : p.segments.length, 0, segment); });
+  setCurrent(segment.id, { focus: true });
+}
+function focusInspector(name) {
+  if (state.prefs.inspectorHidden) setPref("inspectorHidden", false);
+  renderInspector();
+  focusInspectorField(name);
+}
+function refreshSelection() { renderSelection(); renderInspector(); }
+function afterInsert(segments) {
+  if (!segments.length) return;
+  setCurrent(segments.at(-1).id, { focus: false });
+  requestAnimationFrame(() => document.querySelector(`.line[data-id="${segments[0].id}"]`)?.scrollIntoView({ block: "center", behavior: "smooth" }));
+}
+function doUndo(direction) {
+  if (!undo(direction)) toast(direction < 0 ? "没有可以撤销的操作" : "没有可以重做的操作", { timeout: 1500 });
+}
+let pendingDocument = null;
+function pickDocument(callback) { pendingDocument = callback; $("documentFileInput").click(); }
+$("documentFileInput").addEventListener("change", async () => {
+  const file = $("documentFileInput").files?.[0];
+  $("documentFileInput").value = "";
+  if (!file) return;
+  const callback = pendingDocument || ((text) => openComposer(text));
+  pendingDocument = null;
+  const close = toast(`正在读取 ${file.name}…`, { timeout: 30000 });
+  try {
+    const result = await api.extractDocument(file);
+    close();
+    callback(result.text);
+    toast(`已读取 ${file.name}`, { detail: `${result.characters} 个字符，确认分句和角色后点击“加入稿件”` });
+  } catch (error) { close(); toast(error.message, { error: true }); }
+});
+async function openProjectFiles(files) {
+  let opened = 0;
+  for (const file of files) {
+    try {
+      const data = JSON.parse(await file.text());
+      const projectData = data.project && data.project.segments ? data.project : data;
+      migrateProject(projectData);
+      openTab(projectData, { fileName: file.name });
+      opened += 1;
+    } catch (error) { toast(`无法打开 ${file.name}：${error.message}`, { error: true }); }
+  }
+  if (opened) toast(`已打开 ${opened} 个工程`);
+}
+$("projectFileInput").addEventListener("change", () => {
+  const files = [...($("projectFileInput").files || [])];
+  $("projectFileInput").value = "";
+  openProjectFiles(files);
+});
+function newProject(mode) {
+  const base = blankProject(mode || project()?.settings.scriptMode || "dialogue", state.prefs.lastAccent);
+  ensureSpeakerForNewProject(base, base.settings.scriptMode);
+  openTab(base);
+  requestAnimationFrame(() => $("quickStart").focus());
+}
+
+// ---- wiring -----------------------------------------------------------------------------------------------
+function wire() {
+  $("newProject").addEventListener("click", () => newProject());
+  $("openProject").addEventListener("click", () => $("projectFileInput").click());
+  $("openCueLibrary").addEventListener("click", () => openLibrary("cue"));
+  $("openMusicLibrary").addEventListener("click", () => openLibrary("music"));
+  $("openTemplates").addEventListener("click", openTemplates);
+  $("openDisplay").addEventListener("click", openDisplay);
+  $("openHelp").addEventListener("click", openHelp);
+  $("collapseSidebar").addEventListener("click", () => { setPref("sidebarHidden", true); applyDisplay(); });
+  $("expandSidebar").addEventListener("click", () => {
+    if (matchMedia("(max-width: 980px)").matches) $("app").classList.toggle("sidebar-open");
+    else { setPref("sidebarHidden", false); applyDisplay(); }
+  });
+
+  const title = $("projectTitle");
+  title.addEventListener("input", () => {
+    const value = title.value.slice(0, 80);
+    commit((p) => { if (!p.settings.outputName || p.settings.outputName === p.name) p.settings.outputName = value; p.name = value; }, { kind: "name", group: "name" });
+    document.title = `${value} · 声序`;
+  });
+  title.addEventListener("blur", () => { if (!title.value.trim()) { title.value = "未命名稿件"; title.dispatchEvent(new Event("input")); } });
+  title.addEventListener("keydown", (event) => { if (event.key === "Enter") { event.preventDefault(); title.blur(); } });
+
+  $("engineSwitch").addEventListener("click", (event) => { const button = event.target.closest("[data-engine]"); if (button) setEngine(button.dataset.engine); });
+  $("modeSwitch").addEventListener("click", (event) => {
+    const button = event.target.closest("[data-mode]");
+    if (!button || project().settings.scriptMode === button.dataset.mode) return;
+    commit((p) => { p.settings.scriptMode = button.dataset.mode; }, { kind: "settings" });
+    toast(button.dataset.mode === "reading" ? "文章朗读：回车新起一段，仍由同一位朗读者朗读" : "听力对话：回车写下一句，说话人自动轮换", { timeout: 2600 });
+  });
+  $("playAll").addEventListener("click", () => { if (player.scope === "project" && player.state !== "idle") player.stop(); else playFrom(null); });
+  $("exportBtn").addEventListener("click", openExport);
+
+  $("openComposer").addEventListener("click", () => openComposer());
+  $("importDocument").addEventListener("click", () => pickDocument((text) => openComposer(text)));
+  $("insertMenuBtn").addEventListener("click", (event) => openMenu(event.currentTarget, [
+    { label: "一句台词", icon: "plus", hint: "Alt Enter", run: () => { const index = project().segments.findIndex((segment) => segment.id === tab().ui.current); insertAfter(index >= 0 ? index : project().segments.length - 1); } },
+    { label: "停顿（作答留白）", icon: "pauseGap", run: () => insertCue("silence") },
+    { label: "提示音", icon: "bell", run: () => insertCue("beep") },
+    { label: "音乐…", icon: "music", run: () => insertCue("music") },
+    "-",
+    { label: "考试模板…", icon: "layout", run: openTemplates },
+    { label: "粘贴整稿…", icon: "paste", hint: "Ctrl Shift V", run: () => openComposer() },
+    { label: "从文档导入…", icon: "import", run: () => pickDocument((text) => openComposer(text)) },
+  ]));
+  const find = $("findInput");
+  find.addEventListener("input", debounce(() => { tab().ui.find = find.value; find.parentElement.classList.toggle("has-value", Boolean(find.value)); renderScript(); }, 120));
+  find.addEventListener("keydown", (event) => { if (event.key === "Escape") { find.value = ""; find.dispatchEvent(new Event("input")); find.blur(); } });
+  $("clearFind").addEventListener("click", () => { find.value = ""; find.dispatchEvent(new Event("input")); });
+  $("undoBtn").addEventListener("click", () => doUndo(-1));
+  $("redoBtn").addEventListener("click", () => doUndo(1));
+
+  $("selectionBar").addEventListener("click", (event) => {
+    const button = event.target.closest("[data-batch]");
+    if (!button) return;
+    const ids = selectedIds();
+    const action = button.dataset.batch;
+    if (action === "speaker") openMenu(button, [...castInfo().map((entry) => ({ label: entry.name, color: entry.color, run: () => setSpeaker(ids, entry.name) })), "-", { label: "新角色…", icon: "plus", run: () => addSpeakerFlow(ids) }]);
+    if (action === "pause") pauseMenu(ids, button);
+    if (action === "repeat-block") repeatBlock(ids);
+    if (action === "toggle") toggleLines(ids);
+    if (action === "play") playSelection();
+    if (action === "delete") deleteLines(ids);
+    if (action === "clear") clearSelection();
+  });
+
+  // empty state
+  const quick = $("quickStart");
+  const quickAdd = async () => {
+    const text = quick.value.trim();
+    if (!text) { quick.focus(); toast("先在框里写几句，或者点“填入示例”"); return; }
+    if (await addDraft({ text, mode: project().settings.scriptMode })) quick.value = "";
+  };
+  $("quickStartAdd").addEventListener("click", quickAdd);
+  quick.addEventListener("keydown", (event) => { if ((event.ctrlKey || event.metaKey) && event.key === "Enter") { event.preventDefault(); quickAdd(); } });
+  $("quickStartListen").addEventListener("click", () => {
+    const text = quick.value.trim();
+    if (!text) { toast("先在框里写几句"); return; }
+    playSegments(previewText(text, project().settings.scriptMode), { scope: "draft" });
+  });
+  $("sampleDialogue").addEventListener("click", () => {
+    if (project().settings.scriptMode !== "dialogue") commit((p) => { p.settings.scriptMode = "dialogue"; }, { kind: "settings" });
+    quick.value = SAMPLE_DIALOGUE; quick.focus();
+  });
+  $("sampleReading").addEventListener("click", () => {
+    if (project().settings.scriptMode !== "reading") commit((p) => { p.settings.scriptMode = "reading"; }, { kind: "settings" });
+    quick.value = SAMPLE_READING; quick.focus();
+  });
+  $("emptyImport").addEventListener("click", () => pickDocument((text) => openComposer(text)));
+
+  // transport
+  $("playBtn").addEventListener("click", () => {
+    if (player.state === "idle") playFrom(tab().ui.current || null);
+    else player.toggle();
+  });
+  $("prevBtn").addEventListener("click", () => player.step(-1));
+  $("nextBtn").addEventListener("click", () => player.step(1));
+  $("stopBtn").addEventListener("click", () => { player.stop(); filePlayer.pause(); });
+  $("speedSelect").addEventListener("change", () => { const value = Number($("speedSelect").value); player.setSpeed(value); setPref("speed", value); });
+  $("followBtn").addEventListener("click", () => { setPref("follow", !state.prefs.follow); applyDisplay(); });
+  $("timeline").addEventListener("click", (event) => {
+    if (!player.items.length) return;
+    const box = $("timelineTrack").getBoundingClientRect();
+    const ratio = Math.max(0, Math.min(1, (event.clientX - box.left) / box.width));
+    const total = player.totalSeconds();
+    let acc = 0;
+    for (let i = 0; i < player.items.length; i += 1) {
+      const item = player.items[i];
+      acc += item.seconds + ((item.before || 0) + (item.after || 0)) / 1000;
+      if (acc / total >= ratio) { player.jump(i); return; }
+    }
+  });
+  $("timeline").addEventListener("keydown", (event) => {
+    if (event.key === "ArrowLeft") { event.preventDefault(); player.step(-1); }
+    if (event.key === "ArrowRight") { event.preventDefault(); player.step(1); }
+  });
+
+  document.addEventListener("keydown", onGlobalKey);
+  window.addEventListener("beforeunload", () => { flushSave(); });
+  document.addEventListener("dragover", (event) => { if ([...(event.dataTransfer?.types || [])].includes("Files")) event.preventDefault(); });
+  document.addEventListener("drop", (event) => {
+    const files = [...(event.dataTransfer?.files || [])];
+    if (!files.length) return;
+    event.preventDefault();
+    const projects = files.filter((file) => /\.(mvsproj|json)$/i.test(file.name));
+    const documents = files.filter((file) => /\.(txt|docx?|md)$/i.test(file.name));
+    if (projects.length) openProjectFiles(projects);
+    else if (documents.length) {
+      const dt = new DataTransfer(); dt.items.add(documents[0]);
+      $("documentFileInput").files = dt.files;
+      $("documentFileInput").dispatchEvent(new Event("change"));
+    }
+  });
+}
+
+function typingTarget(target) {
+  return target && (target.tagName === "TEXTAREA" || target.tagName === "SELECT" || (target.tagName === "INPUT" && !["checkbox", "radio", "range", "button"].includes(target.type)) || target.isContentEditable);
+}
+function onGlobalKey(event) {
+  if (document.querySelector("dialog[open]")) return;
+  if (composerOpen()) return;
+  const mod = event.ctrlKey || event.metaKey;
+  const key = event.key.length === 1 ? event.key.toLowerCase() : event.key;
+  const typing = typingTarget(event.target);
+  const inScript = event.target.closest?.("#script");
+  if (mod && !event.altKey) {
+    if (key === "z" && (!typing || inScript)) { event.preventDefault(); return doUndo(event.shiftKey ? 1 : -1); }
+    if (key === "y" && (!typing || inScript)) { event.preventDefault(); return doUndo(1); }
+    if (key === "s") { event.preventDefault(); return saveProjectFile(); }
+    if (key === "o") { event.preventDefault(); return $("projectFileInput").click(); }
+    if (key === "n") { event.preventDefault(); return newProject(); }
+    if (key === "e") { event.preventDefault(); return exporting() ? null : openExport(); }
+    if (key === "f") { event.preventDefault(); $("findInput").focus(); $("findInput").select(); return; }
+    if (key === "v" && event.shiftKey) { event.preventDefault(); return openComposer(); }
+    if (key === "a" && !typing) { event.preventDefault(); return selectAll(); }
+  }
+  if (event.key === "F1") { event.preventDefault(); return openHelp(); }
+  if (event.key === "F5") { event.preventDefault(); return event.shiftKey ? playFrom(tab().ui.current) : playFrom(null); }
+  if (event.key === "Escape") {
+    closeMenu();
+    if (player.state !== "idle") { event.preventDefault(); player.stop(); return; }
+    if (tab().ui.selected.size > 1) { clearSelection(); return; }
+    return;
+  }
+  if (typing) return;
+  if (event.key === " " && event.target.tagName !== "BUTTON") {
+    event.preventDefault();
+    if (player.state === "idle") playFrom(tab().ui.current || null); else player.toggle();
+    return;
+  }
+  if ((event.key === "Delete" || event.key === "Backspace") && tab().ui.selected.size > 1) { event.preventDefault(); deleteLines(selectedIds()); }
+}
+
+// ---- health ------------------------------------------------------------------------------------------------
+let health = { state: "connecting", text: "正在连接" };
+async function refreshHealth() {
+  try {
+    const status = await api.status();
+    if (project().settings.speechMode === "offline") health = { state: "warn", text: "离线校听模式" };
+    else if (status.native === "blocked") health = { state: "warn", text: "在线语音 · 兼容通道" };
+    else health = { state: "ok", text: "在线语音正常" };
+  } catch {
+    health = { state: "bad", text: "本机服务未响应" };
+  }
+  renderHealth();
+}
+function renderHealth() {
+  const node = $("engineHealth");
+  const offline = project()?.settings.speechMode === "offline";
+  const current = offline ? { state: "warn", text: "离线校听模式" } : health;
+  node.className = `engine-health ${current.state}`;
+  node.querySelector("span").textContent = current.text;
+}
+
+// ---- boot ------------------------------------------------------------------------------------------------
+async function boot() {
+  loadIcons();
+  initEditor(ctx);
+  initCast(ctx);
+  initInspector(ctx);
+  initVoicePicker(ctx);
+  initComposer(ctx);
+  initDialogs(ctx);
+  wire();
+  try { state.info = await api.info(); } catch { state.info = null; }
+  $("versionLabel").textContent = `v${state.info?.version || "4"}`;
+  await loadWorkspace();
+  for (const item of state.tabs) if (!item.project.segments.length) ensureSpeakerForNewProject(item.project, item.project.settings.scriptMode);
+  applyDisplay();
+  renderAll();
+  if (!project().segments.length) $("quickStart").focus();
+  api.warm();
+  api.voices().then((result) => {
+    setVoices(result.voices || []);
+    if (result.source !== "online" && result.warning) toast("暂时无法获取最新声音列表，已使用本机缓存", { detail: result.warning });
+    renderCast();
+    renderInspector();
+    if (player.state === "idle") renderScript();
+  }).catch((error) => toast(`声音列表加载失败：${error.message}`, { error: true }));
+  refreshHealth();
+  setInterval(refreshHealth, 30000);
+  setInterval(() => { if (state.saveState === "error") flushSave(); }, 10000);
+}
+
+boot();

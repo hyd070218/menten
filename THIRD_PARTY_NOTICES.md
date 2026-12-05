@@ -6,7 +6,7 @@ This distribution contains or uses the following components. Copyright remains w
 
 | Component | Version | License | Purpose |
 | --- | ---: | --- | --- |
-| Modified edge-tts-universal compatibility core | Based on 1.4.0 | GNU AGPL-3.0 | Online voice enumeration and speech synthesis compatibility layer |
+| Online speech engine (`src/windows/edge-engine.js`, `edge-drm.js`) | Protocol port of edge-tts 7.4.2 | GNU AGPL-3.0 (port of LGPL-3.0 code) | Native online voice list and speech synthesis; Sec-MS-GEC token generation follows edge-tts 7.4.2 |
 | eSpeak NG (Echogarden Emscripten port) | 0.3.5 | GPL-3.0 | Embedded offline Mandarin and English synthesis |
 | Node.js Windows x64 | 22.16.0 | MIT plus bundled third-party licenses | Portable backend runtime |
 | FFmpeg Windows x64 | Package 4.1.0 / build f22fcd4 | GPL-3.0 | Decode, trim, concatenate, mix and encode audio |
@@ -14,14 +14,9 @@ This distribution contains or uses the following components. Copyright remains w
 | go-winloader | c1995be93bd1 | ISC | Loads the bundled WebView2Loader DLL |
 | Microsoft WebView2 SDK loader files | Bundled through go-webview2 | BSD-3-Clause-style Microsoft license | WebView2 loader and SDK interop |
 | golang.org/x/sys | beda7e5e158e | BSD-3-Clause | Windows system calls used by the launcher |
-| axios | 1.18.1 | MIT | HTTP requests |
-| cross-fetch | 4.1.0 | MIT | Fetch compatibility |
 | https-proxy-agent | 7.0.6 | MIT | Explicit HTTPS proxy support |
-| isomorphic-ws | 5.0.0 | MIT | WebSocket compatibility |
 | ws | 8.21.0 | MIT | WebSocket runtime |
-| uuid | 11.1.1 | MIT | IDs for projects, segments and jobs |
 | word-extractor | 1.0.4 | MIT | DOC/DOCX text extraction |
-| xml-escape | 1.1.0 | MIT | Safe SSML escaping |
 
 ## Build-time components
 
@@ -35,8 +30,8 @@ This distribution contains or uses the following components. Copyright remains w
 
 ## Source and copyleft notes
 
-- The application source archive includes the modified compatibility core and build scripts.
-- The application is distributed under GNU AGPL v3 because it incorporates and modifies AGPL-covered compatibility code.
+- The application source archive includes the online speech engine, the offline worker and all build scripts. Version 4.0.0 replaces the earlier modified edge-tts-universal core (and its axios, cross-fetch, isomorphic-ws, uuid and xml-escape dependencies) with a smaller engine written for this project.
+- The application is distributed under GNU AGPL v3. Earlier releases incorporated AGPL-covered compatibility code, and the licence is kept unchanged for the whole project.
 - The portable ZIP contains a GPL-covered FFmpeg executable. Anyone redistributing the ZIP is responsible for providing corresponding source access and all required notices in the manner required by the GPL.
 - Node.js contains multiple third-party components; its complete upstream license file is included as `licenses/Node.js-22.16.0-LICENSE.txt`.
 

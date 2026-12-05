@@ -1,34 +1,70 @@
+// Line icons (24px grid, 1.7 stroke). Filled glyphs mark themselves with data-fill.
 const paths = {
-  edit: '<path d="m14 5 5 5M3 21l5-1L21 7l-4-4L4 16z"/>',
-  enter: '<path d="M19 5v6a3 3 0 0 1-3 3H5m5-5-5 5 5 5"/>',
-  checklist: '<path d="m3 7 2 2 3-4m3 2h10M3 16l2 2 3-4m3 2h10"/>',
-  expand: '<path d="M9 3H4v5m11-5h5v5M4 15v5h5m11-5v5h-5"/>',
-  type: '<path d="m2 18 5-13h2l5 13M4 14h8m4-2c2-3 6-2 6 1v5m0-5c-6-1-7 5-3 5l3-1"/>',
-  tracks: '<rect x="3" y="3" width="18" height="18" rx="3"/><path d="M7 8h10M7 12h7M7 16h9"/>',
-  mic: '<rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 10v2a7 7 0 0 0 14 0v-2M12 19v3m-4 0h8"/>',
-  library: '<path d="M3 5v15m4-17v17m4-15v15m4-15 5 14"/>',
-  import: '<path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/>',
-  export: '<path d="M12 16V3m-5 5 5-5 5 5M4 15v5h16v-5"/>',
-  sliders: '<path d="M3 6h4m4 0h10M3 12h10m4 0h4M3 18h3m4 0h11"/><circle cx="9" cy="6" r="2"/><circle cx="15" cy="12" r="2"/><circle cx="8" cy="18" r="2"/>',
   plus: '<path d="M12 5v14M5 12h14"/>',
+  close: '<path d="M6 6l12 12M18 6 6 18"/>',
   folder: '<path d="M3 18V6a2 2 0 0 1 2-2h5l2 3h7a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/>',
   help: '<circle cx="12" cy="12" r="9"/><path d="M9.5 9a2.5 2.5 0 0 1 5 .2c0 2-2.5 2-2.5 4m0 3h.01"/>',
   panel: '<rect x="3" y="4" width="18" height="16" rx="3"/><path d="M9 4v16"/>',
   sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/>',
-  wave: '<path d="M2 10v4m4-8v12m4-16v20m4-16v12m4-10v8m4-6v4"/>',
-  undo: '<path d="M4 10h10a6 6 0 0 1 0 12M4 10l5-5m-5 5 5 5" transform="translate(0 -2)"/>',
-  redo: '<path d="M20 8H10a6 6 0 0 0 0 12m10-12-5-5m5 5-5 5"/>',
+  undo: '<path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/>',
+  redo: '<path d="m15 14 5-5-5-5"/><path d="M20 9H9.5a5.5 5.5 0 0 0 0 11H13"/>',
   search: '<circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 5 5"/>',
-  chevron: '<path d="m7 10 5 5 5-5"/>', play: '<path d="m7 4 13 8-13 8z"/>',
-  headphones: '<path d="M3 15v-3a9 9 0 0 1 18 0v3"/><rect x="3" y="12" width="4" height="8" rx="2"/><rect x="17" y="12" width="4" height="8" rx="2"/>',
-  stop: '<rect x="6" y="6" width="12" height="12" rx="2"/>',
-  split: '<circle cx="6" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="m8 8 12 12M8 16 20 4"/>',
-  music: '<path d="M9 17V6l11-2v11M9 9l11-2"/><ellipse cx="6" cy="18" rx="3" ry="2"/><ellipse cx="17" cy="16" rx="3" ry="2"/>',
-  pause: '<path d="M8 5v14M16 5v14"/>', file: '<path d="M5 3h9l5 5v13H5zM14 3v6h5M8 14h8"/>'
+  chevron: '<path d="m7 10 5 5 5-5"/>',
+  play: '<path data-fill d="M7 4.5v15a1 1 0 0 0 1.5.86l12.4-7.5a1 1 0 0 0 0-1.72L8.5 3.64A1 1 0 0 0 7 4.5z"/>',
+  pause: '<rect data-fill x="6" y="4.5" width="4" height="15" rx="1.2"/><rect data-fill x="14" y="4.5" width="4" height="15" rx="1.2"/>',
+  stop: '<rect data-fill x="6" y="6" width="12" height="12" rx="2"/>',
+  prev: '<path d="M6 5v14"/><path data-fill d="M19 6.2v11.6a.8.8 0 0 1-1.25.66L9.6 12.66a.8.8 0 0 1 0-1.32l8.15-5.8A.8.8 0 0 1 19 6.2z"/>',
+  next: '<path d="M18 5v14"/><path data-fill d="M5 6.2v11.6a.8.8 0 0 0 1.25.66l8.15-5.8a.8.8 0 0 0 0-1.32L6.25 5.54A.8.8 0 0 0 5 6.2z"/>',
+  export: '<path d="M12 15V3m-5 5 5-5 5 5"/><path d="M5 14v4a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-4"/>',
+  import: '<path d="M12 3v12m-5-5 5 5 5-5"/><path d="M5 14v4a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-4"/>',
+  upload: '<path d="M12 16V4m-5 5 5-5 5 5M4 20h16"/>',
+  paste: '<rect x="6" y="4" width="12" height="17" rx="2"/><path d="M9 4V3h6v1M9 10h6m-6 4h6m-6 4h3"/>',
+  cloud: '<path d="M7 18h10.5a4 4 0 0 0 .6-7.95A6 6 0 0 0 6.4 9.2 4.5 4.5 0 0 0 7 18z"/>',
+  offline: '<path d="M4 9a12 12 0 0 1 16 0M7.5 12.5a7 7 0 0 1 9 0M10.8 16a2 2 0 0 1 2.4 0"/><path d="M3 3l18 18"/>',
+  enter: '<path d="M19 5v6a3 3 0 0 1-3 3H5m5-5-5 5 5 5"/>',
+  bell: '<path d="M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15z"/><path d="M10 20.5a2 2 0 0 0 4 0"/>',
+  music: '<path d="M9 17V6l11-2v11"/><ellipse cx="6.5" cy="17.5" rx="2.5" ry="2"/><ellipse cx="17.5" cy="15.5" rx="2.5" ry="2"/>',
+  layout: '<rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="M3 9h18M9 9v11"/>',
+  more: '<circle data-fill cx="5" cy="12" r="1.6"/><circle data-fill cx="12" cy="12" r="1.6"/><circle data-fill cx="19" cy="12" r="1.6"/>',
+  follow: '<path d="M4 6h9M4 12h9M4 18h6"/><path d="M18.5 6v12m-3-3 3 3 3-3"/>',
+  hourglass: '<path d="M7 3h10M7 21h10M8 3v3.5a4 4 0 0 0 1.6 3.2L12 12l-2.4 2.3A4 4 0 0 0 8 17.5V21m8-18v3.5a4 4 0 0 1-1.6 3.2L12 12l2.4 2.3a4 4 0 0 1 1.6 3.2V21"/>',
+  pauseGap: '<path d="M4 12h3m10 0h3"/><path d="M10 7v10m4-10v10"/>',
+  mic: '<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21"/>',
+  star: '<path d="m12 3.5 2.6 5.3 5.9.85-4.25 4.15 1 5.85L12 16.9l-5.25 2.75 1-5.85L3.5 9.65l5.9-.85z"/>',
+  check: '<path d="m5 12.5 4.5 4.5L19 7.5"/>',
+  copy: '<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/>',
+  trash: '<path d="M4 7h16M10 11v6m4-6v6M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M9 7V4h6v3"/>',
+  split: '<path d="M12 3v18"/><path d="m8 8-4 4 4 4m8-8 4 4-4 4"/>',
+  merge: '<path d="M4 12h16"/><path d="m8 7 4 5-4 5m8-10-4 5 4 5"/>',
+  arrowUp: '<path d="M12 19V5m-6 6 6-6 6 6"/>',
+  arrowDown: '<path d="M12 5v14m-6-6 6 6 6-6"/>',
+  eye: '<path d="M2.5 12s3.5-6.5 9.5-6.5S21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="2.8"/>',
+  eyeOff: '<path d="M3 3l18 18M10.6 6.1A9.7 9.7 0 0 1 12 6c6 0 9.5 6 9.5 6a16 16 0 0 1-2.7 3.4M6.3 7.4C3.9 9.1 2.5 12 2.5 12S6 18 12 18c1.6 0 3-.4 4.2-1"/>',
+  repeat: '<path d="M17 2.5 20.5 6 17 9.5"/><path d="M4 11.5V10a4 4 0 0 1 4-4h12.5M7 21.5 3.5 18 7 14.5"/><path d="M20 12.5V14a4 4 0 0 1-4 4H3.5"/>',
+  user: '<circle cx="12" cy="8" r="4"/><path d="M4 20.5a8 8 0 0 1 16 0"/>',
+  wand: '<path d="m15 4 1 2 2 1-2 1-1 2-1-2-2-1 2-1zM5 19 16 8"/>',
+  reveal: '<path d="M3 18V6a2 2 0 0 1 2-2h5l2 3h7a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/><path d="M12 11v5m-2.5-2.5L12 16l2.5-2.5"/>',
+  save: '<path d="M5 3h11l5 5v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z"/><path d="M7 3v5h8V3M7 21v-7h10v7"/>',
+  file: '<path d="M6 3h8l5 5v13H6z"/><path d="M14 3v5h5M9 13h7m-7 4h5"/>',
 };
-export function icon(name) {
-  return '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + (paths[name] || '') + '</svg>';
+
+export function icon(name, size = 18) {
+  const body = (paths[name] || "").replace(/<(\w+) data-fill /g, '<$1 fill="currentColor" stroke="none" ');
+  return `<svg viewBox="0 0 24 24" width="${size}" height="${size}" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${body}</svg>`;
 }
-export function loadIcons() {
-  for (const slot of document.querySelectorAll('[data-icon]')) slot.innerHTML = icon(slot.dataset.icon);
+
+export function loadIcons(root = document) {
+  for (const slot of root.querySelectorAll("[data-icon]")) {
+    if (slot.dataset.iconLoaded === slot.dataset.icon) continue;
+    const svg = icon(slot.dataset.icon);
+    if (slot.tagName === "SPAN" && !slot.childElementCount) slot.outerHTML = svg;
+    else { slot.insertAdjacentHTML("afterbegin", svg); slot.dataset.iconLoaded = slot.dataset.icon; }
+  }
+}
+
+export function setIcon(element, name) {
+  const existing = element.querySelector("svg");
+  if (existing) existing.outerHTML = icon(name);
+  else element.insertAdjacentHTML("afterbegin", icon(name));
+  element.dataset.iconLoaded = name;
 }

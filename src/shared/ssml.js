@@ -42,12 +42,14 @@ export function normalizeVoice(raw) {
     locale: raw.locale || raw.Locale || "",
     localeName: raw.localeName || raw.LocaleName || raw.Locale || "",
     gender,
-    styles: [...(raw.styleList || raw.StyleList || [])],
-    roles: [...(raw.rolePlayList || raw.RolePlayList || [])],
+    styles: [...(raw.styleList || raw.StyleList || raw.styles || [])],
+    roles: [...(raw.rolePlayList || raw.RolePlayList || raw.roles || [])],
     status: raw.status || raw.Status || "GA",
     voiceType: raw.voiceType || raw.VoiceType || "Neural",
     wordsPerMinute: Number(raw.wordsPerMinute || raw.WordsPerMinute || 150),
-    secondaryLocales: [...(raw.secondaryLocaleList || raw.SecondaryLocaleList || [])],
+    secondaryLocales: [...(raw.secondaryLocaleList || raw.SecondaryLocaleList || raw.secondaryLocales || [])],
+    personalities: [...(raw.personalities || raw.VoiceTag?.VoicePersonalities || [])].map((item) => String(item).trim()).filter(Boolean),
+    categories: [...(raw.categories || raw.VoiceTag?.ContentCategories || [])].map((item) => String(item).trim()).filter(Boolean),
   };
 }
 

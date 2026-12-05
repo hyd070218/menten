@@ -1,9 +1,9 @@
 {
   "name": "microsoft-voice-studio",
-  "version": "3.6.0",
+  "version": "4.0.0",
   "private": true,
   "type": "module",
-  "description": "Portable Microsoft Edge online speech synthesis workstation",
+  "description": "声序：英语听力对话与朗读稿配音工作台（Windows 便携版）",
   "scripts": {
     "build:icon": "node scripts/generate-icon.mjs",
     "build:web": "node scripts/build-web.mjs",
@@ -13,14 +13,9 @@
   },
   "dependencies": {
     "@echogarden/espeak-ng-emscripten": "0.3.5",
-    "axios": "^1.12.1",
-    "cross-fetch": "^4.1.0",
     "https-proxy-agent": "^7.0.6",
-    "isomorphic-ws": "^5.0.0",
-    "uuid": "^11.1.0",
     "word-extractor": "1.0.4",
-    "ws": "^8.18.3",
-    "xml-escape": "^1.1.0"
+    "ws": "^8.18.3"
   },
   "devDependencies": {
     "esbuild": "0.28.1",

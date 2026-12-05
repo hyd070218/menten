@@ -20,7 +20,7 @@ import (
 )
 
 const (
-	appTitle        = "微软语音合成工作台"
+	appTitle        = "声序 · 听力与朗读配音工作台"
 	startupTimeout  = 25 * time.Second
 	createNoWindow  = 0x08000000
 	errorIcon       = 0x00000010

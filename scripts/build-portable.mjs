@@ -12,7 +12,7 @@ const version = pkg.version;
 const dist = path.join(root, "dist");
 const appDir = path.join(dist, "portable-app");
 const releaseDir = path.join(dist, "releases");
-const portableName = `MicrosoftVoiceStudio-v${version}-Portable`;
+const portableName = `MicrosoftVoiceStudio-v${version}-Windows-x64`;
 const portableDir = path.join(releaseDir, portableName);
 const cacheDir = path.join(root, ".cache", "portable-build");
 const webDir = path.join(dist, "web");
@@ -63,12 +63,48 @@ for (const file of ["LICENSE", "THIRD_PARTY_NOTICES.md", "README.md", "SOURCE_AN
 }
 if (fs.existsSync(path.join(root, "licenses"))) fs.cpSync(path.join(root, "licenses"), path.join(portableDir, "licenses"), { recursive: true });
 
-fs.writeFileSync(path.join(portableDir, "绿色版使用说明.txt"), `微软语音合成工作台 v${version}\r\n\r\n【启动】\r\n1. 请先完整解压 ZIP。\r\n2. 双击 MicrosoftVoiceStudio.exe 即可运行，无需安装。\r\n3. 不要把 EXE 单独移走，runtime 与 resources 文件夹必须和它放在一起。\r\n\r\n【数据】\r\n工程工作区、角色组、在线声音缓存、提示音、音乐和合成缓存均保存在同目录 UserData 文件夹。\r\n删除 UserData 可恢复为全新状态；删除前请备份重要工程和素材。\r\n\r\n【运行方式】\r\n在线模式由内置 Node 语音核心连接微软 Edge 兼容在线语音服务；离线校听使用自带的普通话或英语机械音色，不会启动或弹出 Edge 浏览器窗口，也不需要 Azure 密钥。\r\n软件界面使用 Windows WebView2 内嵌显示。Windows 10/11 通常已自带 WebView2 Runtime；精简系统若缺失，需要安装微软 WebView2 Runtime。\r\n\r\n【日志】\r\n启动或联网异常时查看 UserData\\logs\\backend.log 与 UserData\\logs\\network.log。\r\n`, "utf8");
+const usage = [
+  `声序 · 听力与朗读配音工作台 v${version}（Windows x64 便携版）`,
+  "",
+  "【启动】",
+  "1. 请先完整解压 ZIP，不要在压缩包里直接运行。",
+  "2. 双击 MicrosoftVoiceStudio.exe 即可使用，无需安装。",
+  "3. runtime 与 resources 文件夹必须和 EXE 放在一起，不要单独移动 EXE。",
+  "",
+  "【快速上手】",
+  "1. Ctrl+Shift+V 粘贴整段听力原文（W:/M:/人名: 等标签会自动识别角色），先「试听草稿」，再「加入稿件」。",
+  "2. 在顶部角色卡上为每个角色选一次声音；F5 从头试听整稿，Ctrl+Enter 试听当前句。",
+  "3. Ctrl+E 导出 MP3 或 WAV，可同时生成 SRT/LRC 字幕。按 F1 查看全部快捷键。",
+  "",
+  "【从 3.x 升级】",
+  "关闭旧版后，把旧版的整个 UserData 文件夹复制到本 EXE 旁边即可；旧 .mvsproj 工程可用 Ctrl+O 直接打开。",
+  "",
+  "【数据】",
+  "稿件工作区、角色组、收藏的声音、提示音与音乐素材、语音缓存都保存在同目录 UserData 文件夹，自动保存。",
+  "删除 UserData 可恢复为全新状态；删除前请备份重要工程和素材。",
+  "",
+  "【在线与离线】",
+  "在线语音连接微软 Edge 朗读服务；遇到 403 会自动改用内置兼容客户端重试同一个声音。",
+  "两条在线通道都不可用时，可一键「改用离线校听继续」，使用内置的普通话或英语机械音试听和导出。",
+  "界面使用 Windows WebView2 显示。Windows 10/11 通常已自带；精简系统若缺失，请安装 Microsoft Edge WebView2 Runtime。",
+  "",
+  "【日志】",
+  "启动或联网异常时查看 UserData\\logs\\backend.log 与 UserData\\logs\\network.log。",
+  "",
+].join("\r\n");
+fs.writeFileSync(path.join(portableDir, "绿色版使用说明.txt"), "\ufeff" + usage, "utf8");
 
-const releaseNotes = `微软语音合成工作台 v${version}
-新版提供听力对话与朗读编稿、草稿试听、说话人配音、常用发音和大区筛选，以及可折叠的编排时间线。完整操作说明见 README.md。
+const releaseNotes = `声序 v${version} 更新说明
+
+· 全新界面：稿件即编辑器，一句一行；角色卡集中管理声音；浅色 / 深色主题。
+· 粘贴整稿：自动识别听力对话或朗读稿，实时预览分句与角色，可选自然对话、紧凑、每句留白 3 秒、逐句跟读两遍。
+· 写稿快捷键：Enter 自动换下一位说话人，Tab 切换角色，行首输入 W:/M:/人名: 自动识别。
+· 试听更快：流式播放、预取后续句子、无缝衔接；试听过的句子在导出时直接复用。
+· 在线语音 403 时自动改用兼容客户端重试同一声音；仍失败可一键改用离线校听。
+· 导出 MP3 / WAV，可同时生成 SRT 与 LRC 字幕；工程另存使用 Windows 原生保存对话框。
+· 兼容 3.x 的 UserData 工作区与 .mvsproj 工程。
 `;
-fs.writeFileSync(path.join(releaseDir, `MicrosoftVoiceStudio-v${version}-更新说明.txt`), releaseNotes, "utf8");
+fs.writeFileSync(path.join(releaseDir, `MicrosoftVoiceStudio-v${version}-更新说明.txt`), "\ufeff" + releaseNotes.replace(/\n/g, "\r\n"), "utf8");
 
 const zipFile = path.join(releaseDir, `${portableName}.zip`);
 fs.rmSync(zipFile, { force: true });

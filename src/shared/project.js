@@ -9,10 +9,13 @@ export const DEFAULT_SETTINGS = Object.freeze({
   outputFormat: "mp3",
   mp3Bitrate: 192,
   speechQuality: "ultra",
-  synthesisConcurrency: 3,
+  synthesisConcurrency: 4,
   leadingSilence: 800,
   trailingSilence: 1000,
   normalizeAudio: true,
+  sampleRate: 0,
+  scriptMode: "dialogue",
+  accent: "us",
 });
 
 export function createSpeech(overrides = {}) {
@@ -69,7 +72,10 @@ export function migrateProject(input) {
   const settings = { ...DEFAULT_SETTINGS, ...(input.settings || {}), engine: "edge" };
   settings.speechMode = settings.speechMode === "offline" ? "offline" : "online";
   settings.speechQuality = ["standard", "high", "ultra", "master"].includes(settings.speechQuality) ? settings.speechQuality : DEFAULT_SETTINGS.speechQuality;
-  settings.synthesisConcurrency = Math.max(1, Math.min(5, Number(settings.synthesisConcurrency) || 3));
+  settings.synthesisConcurrency = Math.max(1, Math.min(6, Number(settings.synthesisConcurrency) || 4));
+  settings.scriptMode = settings.scriptMode === "reading" ? "reading" : "dialogue";
+  settings.accent = settings.accent === "gb" ? "gb" : "us";
+  settings.sampleRate = Number(settings.sampleRate) === 48000 || (!Number(settings.sampleRate) && settings.speechQuality === "master") ? 48000 : 0;
   const segments = Array.isArray(input.segments) ? input.segments.map((segment) => {
     const type = ["speech", "silence", "beep", "music"].includes(segment.type) ? segment.type : "speech";
     if (type === "speech") return createSpeech({ ...segment, id: segment.id || uid(), type });
@@ -85,6 +91,9 @@ export function migrateProject(input) {
     updatedAt: new Date().toISOString(),
     settings,
     segments,
+    cast: Array.isArray(input.cast)
+      ? input.cast.filter((entry) => entry && String(entry.name || "").trim()).slice(0, 40).map((entry) => ({ name: String(entry.name).trim().slice(0, 32), voice: String(entry.voice || "") }))
+      : [],
   };
 }
 
