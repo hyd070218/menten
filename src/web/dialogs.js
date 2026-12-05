@@ -3,7 +3,7 @@ import { icon } from "./icons.js";
 import { api } from "./api.js";
 import { state, tab, project, commit, setPref, voiceForSegment, addSpeaker, NARRATOR, flushSave } from "./store.js";
 import { getVoice } from "./voice-model.js";
-import { buildExamPreset, createBeep, createMusic, createSilence, estimateProjectSeconds } from "../shared/project.js";
+import { buildExamPreset, createBeep, createMusic, createSilence, estimateProjectSeconds, normalizeBed } from "../shared/project.js";
 import { safeFilename } from "../shared/ssml.js";
 
 let ctx = null;
@@ -20,6 +20,10 @@ export function initDialogs(context) {
   // media
   $("mediaUpload").addEventListener("click", () => $("mediaFileInput").click());
   $("mediaFileInput").addEventListener("change", uploadMedia);
+  $("mediaKind").addEventListener("click", (event) => { const button = event.target.closest("[data-kind]"); if (button) { media.kind = button.dataset.kind; media.group = ""; stopMediaPreview(); renderMedia(); } });
+  $("mediaSource").addEventListener("click", (event) => { const button = event.target.closest("[data-source]"); if (button) { media.source = button.dataset.source; media.group = ""; renderMedia(); } });
+  $("mediaSearch").addEventListener("input", () => { media.query = $("mediaSearch").value; renderMedia(); });
+  $("mediaSearch").addEventListener("keydown", (event) => { if (event.key === "ArrowDown") { event.preventDefault(); $("mediaList").querySelector(".media-row")?.focus(); } });
   // template
   $("templateDialog").addEventListener("close", () => { if ($("templateDialog").returnValue === "ok") insertTemplate(); });
   // display
@@ -145,77 +149,239 @@ async function cancelExport() {
 export const exporting = () => Boolean(job);
 
 // ---- media library ----------------------------------------------------------------------------------
-let mediaCategory = "music";
-let mediaTarget = null;
-let mediaAudio = null;
-export async function openLibrary(category, targetId = null) {
-  mediaCategory = category;
-  mediaTarget = targetId;
-  $("mediaTitle").textContent = category === "cue" ? "提示音库" : "音乐库";
-  $("mediaDialog").showModal();
-  $("mediaDialog").addEventListener("close", () => { mediaAudio?.pause(); }, { once: true });
-  await refreshMedia();
+// Built-in items (CC0 / public domain, shipped with the app) and the user's own uploads.
+const library = { builtin: [], mine: [], loaded: null };
+export function loadLibrary(force = false) {
+  if (!library.loaded || force) {
+    library.loaded = api.media("all").then((reply) => {
+      library.builtin = reply.builtin || [];
+      library.mine = reply.items || [];
+      return library;
+    }).catch((error) => { library.loaded = null; throw error; });
+  }
+  return library.loaded;
 }
-async function refreshMedia() {
+export const libraryItem = (id) => library.builtin.find((item) => item.id === id) || library.mine.find((item) => item.id === id) || null;
+const itemTitle = (item) => item.title || item.filename || "音频";
+/** Library choices for a quick picker: built-in groups first, then the user's uploads. */
+export function libraryChoices(category) {
+  const groups = new Map();
+  for (const item of library.builtin) if (item.category === category) { if (!groups.has(item.group)) groups.set(item.group, []); groups.get(item.group).push({ id: item.id, title: itemTitle(item) }); }
+  const mine = library.mine.filter((item) => item.category === category).map((item) => ({ id: item.id, title: itemTitle(item) }));
+  if (mine.length) groups.set("我的上传", mine);
+  return [...groups].map(([group, items]) => ({ group, items }));
+}
+
+/** A ready-to-insert segment for a library or uploaded item. Library audio is already levelled, so gain is 0. */
+export function mediaSegment(item, kind = item.category, extra = {}) {
+  const fields = { mediaId: item.id, fileName: itemTitle(item), sourceDuration: item.duration || 0, mime: item.mime, size: item.size, trimStart: 0, trimDuration: 0, gain: 0, fadeIn: 0, fadeOut: 0 };
+  if (kind === "cue") return createBeep({ ...fields, title: itemTitle(item), ...extra });
+  // Long tracks used as a sting: keep the first 20 s and fade out.
+  const long = (item.duration || 0) > 30;
+  return createMusic({ ...fields, title: itemTitle(item), trimDuration: long ? 20 : 0, fadeOut: long ? 2500 : 0, ...extra });
+}
+/** The user's default cue (a library chime), falling back to the synthesised beep. */
+export function defaultCue(extra = {}) {
+  const item = libraryItem(state.prefs.defaultCue) || libraryItem("lib:ding-dong-soft");
+  return item ? mediaSegment(item, "cue", { title: "提示音", ...extra }) : createBeep({ title: "提示音", ...extra });
+}
+
+let media = { kind: "cue", source: "builtin", group: "", query: "", target: null, purpose: "insert" };
+let mediaAudio = null;
+let playingId = "";
+export async function openLibrary(kind, targetId = null, { purpose = "insert", source = null } = {}) {
+  media = { ...media, kind: kind === "cue" ? "cue" : "music", target: targetId, purpose, group: "", query: "" };
+  if (source) media.source = source;
+  $("mediaSearch").value = "";
+  $("mediaTitle").textContent = purpose === "bed" ? "选择背景音乐" : targetId ? (media.kind === "cue" ? "更换提示音" : "更换音乐") : "素材库";
+  $("mediaSubtitle").textContent = purpose === "bed" ? "背景音乐会循环铺满整稿，有人说话时自动压低，适合朗读稿和配乐朗诵。" : "内置提示音与音乐可直接使用；上传的文件保存在便携目录 UserData 中。";
+  $("mediaKind").hidden = purpose === "bed" || Boolean(targetId);
+  $("mediaDialog").showModal();
+  $("mediaDialog").addEventListener("close", stopMediaPreview, { once: true });
+  try { await loadLibrary(true); } catch (error) { toast(error.message, { error: true }); }
+  if (!library.builtin.length && media.source === "builtin") media.source = "mine";
+  renderMedia();
+  requestAnimationFrame(() => $("mediaSearch").focus());
+}
+function stopMediaPreview() {
+  mediaAudio?.pause();
+  playingId = "";
+  for (const row of document.querySelectorAll(".media-row.playing")) row.classList.remove("playing");
+}
+function previewMedia(item, row) {
+  if (!mediaAudio) {
+    mediaAudio = new Audio();
+    mediaAudio.addEventListener("ended", stopMediaPreview);
+    mediaAudio.addEventListener("timeupdate", () => {
+      const current = document.querySelector(".media-row.playing .m-progress i");
+      if (current && mediaAudio.duration) current.style.width = `${Math.min(100, mediaAudio.currentTime / mediaAudio.duration * 100)}%`;
+    });
+  }
+  const same = playingId === item.id && !mediaAudio.paused;
+  stopMediaPreview();
+  if (same) return;
+  playingId = item.id;
+  row.classList.add("playing");
+  mediaAudio.src = `/api/media/${encodeURIComponent(item.id)}`;
+  mediaAudio.play().catch(() => stopMediaPreview());
+}
+
+function renderMedia() {
+  for (const button of $("mediaKind").querySelectorAll("button")) button.setAttribute("aria-pressed", String(button.dataset.kind === media.kind));
+  for (const button of $("mediaSource").querySelectorAll("button")) button.setAttribute("aria-pressed", String(button.dataset.source === media.source));
+  const mine = library.mine.filter((item) => item.category === media.kind);
+  $("mineCount").textContent = mine.length ? ` ${mine.length}` : "";
+  const pool = media.source === "builtin" ? library.builtin.filter((item) => item.category === media.kind) : mine;
+  // Category chips (built-in only).
+  const groups = $("mediaGroups");
+  groups.textContent = "";
+  if (media.source === "builtin") {
+    const names = [...new Set(pool.map((item) => item.group).filter(Boolean))];
+    const favorites = pool.filter((item) => state.prefs.favoriteMedia.includes(item.id));
+    const chips = [["", "全部"], ...(favorites.length ? [["★", "收藏"]] : []), ...names.map((name) => [name, name])];
+    for (const [value, label] of chips) {
+      groups.append(el("button", { type: "button", class: "chip", "aria-pressed": String(media.group === value), text: label, onclick: () => { media.group = value; renderMedia(); } }));
+    }
+  }
+  groups.hidden = media.source !== "builtin";
+  const query = media.query.trim().toLowerCase();
+  const items = pool.filter((item) => (!media.group || (media.group === "★" ? state.prefs.favoriteMedia.includes(item.id) : item.group === media.group))
+    && (!query || `${itemTitle(item)} ${item.hint || ""} ${item.group || ""} ${item.credit?.author || ""}`.toLowerCase().includes(query)));
   const host = $("mediaList");
   host.textContent = "";
-  let items = [];
-  try { items = (await api.media(mediaCategory)).items || []; }
-  catch (error) { host.append(el("div", { class: "voice-empty", text: error.message })); return; }
-  $("mediaCount").textContent = items.length ? `${items.length} 个文件` : "";
+  $("mediaCount").textContent = `${items.length} 个${media.kind === "cue" ? "提示音" : "音乐"}`;
   if (!items.length) {
-    host.append(el("div", { class: "voice-empty", html: mediaCategory === "cue" ? "还没有提示音文件。<br>稿件里的提示音默认使用内置合成音，也可以上传自己的铃声、哨声等。" : "还没有音乐。上传片头音乐、背景过渡等音频后，可以插入到稿件任意位置。" }));
+    host.append(el("div", { class: "voice-empty", html: media.source === "mine"
+      ? (media.kind === "cue" ? "还没有上传提示音。<br>点右上角“上传音频”，或把音频文件直接拖进窗口。" : "还没有上传音乐。<br>点右上角“上传音频”，或把音频文件直接拖进窗口。")
+      : "没有匹配的素材。" }));
     return;
   }
+  let lastGroup = null;
   for (const item of items) {
-    const play = el("button", { class: "v-play icon-btn", type: "button", title: "试听", html: icon("play", 14) });
-    play.addEventListener("click", () => {
-      if (!mediaAudio) mediaAudio = new Audio();
-      if (mediaAudio.dataset.id === item.id && !mediaAudio.paused) { mediaAudio.pause(); return; }
-      mediaAudio.src = `/api/media/${item.id}`; mediaAudio.dataset.id = item.id; mediaAudio.play().catch(() => {});
-    });
-    const use = el("button", { class: "btn small primary", type: "button", text: mediaTarget ? "使用" : "插入稿件", onclick: () => useMedia(item) });
+    if (media.source === "builtin" && !media.group && !query && item.group !== lastGroup) {
+      host.append(el("div", { class: "media-group-label", text: item.group }));
+      lastGroup = item.group;
+    }
+    host.append(mediaRow(item));
+  }
+}
+
+function mediaRow(item) {
+  const builtin = Boolean(item.builtin);
+  const row = el("div", { class: `media-row${playingId === item.id ? " playing" : ""}`, role: "listitem", tabindex: "0" });
+  const play = el("button", { class: "v-play icon-btn", type: "button", title: "试听（空格）", "aria-label": `试听 ${itemTitle(item)}`, html: `<span class="i-play">${icon("play", 14)}</span><span class="i-stop">${icon("stop", 12)}</span>` });
+  play.addEventListener("click", (event) => { event.stopPropagation(); previewMedia(item, row); });
+  const isDefault = media.kind === "cue" && state.prefs.defaultCue === item.id;
+  const credit = builtin ? [item.credit?.source, item.credit?.author, item.credit?.license].filter(Boolean).join(" · ") : `${((item.size || 0) / 1048576).toFixed(1)} MB · 上传于 ${String(item.createdAt || "").slice(0, 10)}`;
+  const info = el("div", { class: "m-info" }, [
+    el("div", { class: "m-name" }, [el("span", { text: itemTitle(item) }), isDefault ? el("span", { class: "m-badge", text: "默认提示音" }) : null]),
+    el("div", { class: "m-meta" }, [el("span", { text: fmtTime(item.duration || 0) }), item.hint ? el("span", { text: item.hint }) : null, el("span", { class: "m-credit", text: credit })]),
+    el("div", { class: "m-progress" }, [el("i")]),
+  ]);
+  const actions = el("div", { class: "actions" });
+  if (builtin) {
+    const fav = state.prefs.favoriteMedia.includes(item.id);
+    actions.append(el("button", { class: `icon-btn ghost small fav${fav ? " on" : ""}`, type: "button", title: fav ? "取消收藏" : "收藏", "aria-pressed": String(fav), html: icon("star", 15), onclick: (event) => {
+      event.stopPropagation();
+      setPref("favoriteMedia", fav ? state.prefs.favoriteMedia.filter((id) => id !== item.id) : [item.id, ...state.prefs.favoriteMedia].slice(0, 100));
+      renderMedia();
+    } }));
+  }
+  if (media.kind === "cue" && media.purpose === "insert" && !media.target && !isDefault) {
+    actions.append(el("button", { class: "btn small ghost", type: "button", title: "“插入 → 提示音”、考试模板和原文中的 [提示音] 都会使用它", text: "设为默认", onclick: (event) => { event.stopPropagation(); setPref("defaultCue", item.id); toast(`默认提示音：${itemTitle(item)}`); renderMedia(); } }));
+  }
+  if (media.kind === "music" && media.purpose === "insert" && !media.target) {
+    actions.append(el("button", { class: "btn small ghost", type: "button", title: "循环铺在整稿下面，说话时自动压低", html: `${icon("waves", 14)}背景音乐`, onclick: (event) => { event.stopPropagation(); setBed(item); } }));
+  }
+  const primaryLabel = media.purpose === "bed" ? "设为背景音乐" : media.target ? "使用" : "插入";
+  actions.append(el("button", { class: "btn small primary", type: "button", text: primaryLabel, onclick: (event) => { event.stopPropagation(); useMedia(item); } }));
+  if (!builtin) {
     const remove = el("button", { class: "icon-btn ghost small", type: "button", title: "删除", html: icon("trash", 14) });
-    remove.addEventListener("click", async () => {
-      if (!(await confirmDialog({ title: `删除「${item.filename}」？`, body: "已经使用这个文件的稿件将无法再导出这一段。", ok: "删除", danger: true }))) { $("mediaDialog").showModal(); return; }
+    remove.addEventListener("click", async (event) => {
+      event.stopPropagation();
+      if (!(await confirmDialog({ title: `删除「${itemTitle(item)}」？`, body: "已经使用这个文件的稿件将无法再导出这一段。", ok: "删除", danger: true }))) { $("mediaDialog").showModal(); return; }
       await api.deleteMedia(item.id).catch((error) => toast(error.message, { error: true }));
       if (!$("mediaDialog").open) $("mediaDialog").showModal();
-      refreshMedia();
+      await loadLibrary(true).catch(() => {});
+      renderMedia();
     });
-    host.append(el("div", { class: "media-row" }, [play, el("div", { style: { minWidth: 0 } }, [el("div", { class: "m-name", text: item.filename }), el("div", { class: "m-meta", text: `${fmtTime(item.duration || 0)} · ${(item.size / 1048576).toFixed(1)} MB` })]), el("div", { class: "actions" }, [use]), remove]));
+    actions.append(remove);
   }
+  row.append(play, info, actions);
+  row.addEventListener("click", () => previewMedia(item, row));
+  row.addEventListener("dblclick", () => useMedia(item));
+  row.addEventListener("keydown", (event) => {
+    if (event.target !== row) return;
+    if (event.key === " ") { event.preventDefault(); previewMedia(item, row); }
+    else if (event.key === "Enter") { event.preventDefault(); useMedia(item); }
+    else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+      event.preventDefault();
+      const rows = [...$("mediaList").querySelectorAll(".media-row")];
+      rows[Math.max(0, Math.min(rows.length - 1, rows.indexOf(row) + (event.key === "ArrowDown" ? 1 : -1)))]?.focus();
+    }
+  });
+  return row;
 }
+
 async function uploadMedia() {
-  const file = $("mediaFileInput").files?.[0];
+  const files = [...($("mediaFileInput").files || [])];
   $("mediaFileInput").value = "";
-  if (!file) return;
-  $("mediaCount").textContent = `正在上传 ${file.name}…`;
-  try { await api.uploadMedia(file, mediaCategory); toast(`已添加 ${file.name}`); }
-  catch (error) { toast(error.message, { error: true }); }
-  refreshMedia();
+  if (!files.length) return;
+  const uploaded = await uploadFiles(files, media.kind);
+  if (uploaded.length) { media.source = "mine"; renderMedia(); }
 }
-function useMedia(item) {
-  const fields = { mediaId: item.id, fileName: item.filename, sourceDuration: item.duration || 0, mime: item.mime, size: item.size, trimStart: 0, trimDuration: 0 };
-  if (mediaTarget) {
-    commit((p) => { const segment = p.segments.find((s) => s.id === mediaTarget); if (segment) Object.assign(segment, fields); }, { kind: "line", ids: [mediaTarget] });
-  } else {
-    const segment = mediaCategory === "cue" ? createBeep({ ...fields, title: item.filename }) : createMusic({ ...fields, title: item.filename });
-    ctx.insertSegments([segment]);
+/** Upload audio files to "我的上传"; returns the stored items. */
+export async function uploadFiles(files, kind = null) {
+  const done = [];
+  for (const file of files) {
+    const category = kind || (file.size < 600 * 1024 ? "cue" : "music");
+    if ($("mediaDialog").open) $("mediaCount").textContent = `正在上传 ${file.name}…`;
+    const close = $("mediaDialog").open ? () => {} : toast(`正在导入 ${file.name}…`, { timeout: 60000 });
+    try { done.push(await api.uploadMedia(file, category)); close(); }
+    catch (error) { close(); toast(`${file.name}：${error.message}`, { error: true }); }
   }
-  mediaAudio?.pause();
+  if (done.length) { await loadLibrary(true).catch(() => {}); toast(done.length === 1 ? `已添加到“我的上传”：${done[0].filename}` : `已添加 ${done.length} 个音频到“我的上传”`); }
+  return done;
+}
+
+function useMedia(item) {
+  stopMediaPreview();
+  if (media.purpose === "bed") { setBed(item); $("mediaDialog").close(); return; }
+  if (media.target) {
+    const fields = mediaSegment(item, media.kind);
+    commit((p) => {
+      const segment = p.segments.find((s) => s.id === media.target);
+      if (segment) Object.assign(segment, { mediaId: fields.mediaId, fileName: fields.fileName, sourceDuration: fields.sourceDuration, mime: fields.mime, size: fields.size, trimStart: 0, trimDuration: fields.trimDuration, gain: 0, fadeOut: fields.fadeOut });
+    }, { kind: "line", ids: [media.target] });
+  } else ctx.insertSegments([mediaSegment(item, media.kind)]);
   $("mediaDialog").close();
+}
+
+// ---- background music -----------------------------------------------------------------------------
+export function setBed(item, changes = {}) {
+  const current = project().settings.backgroundMusic;
+  commit((p) => {
+    p.settings.backgroundMusic = item === null ? null : normalizeBed({
+      ...(current || {}), mediaId: item ? item.id : current?.mediaId, title: item ? itemTitle(item) : current?.title,
+      loudness: item ? item.loudness ?? null : current?.loudness, ...changes,
+    });
+  }, { kind: "settings" });
+  ctx.refreshBed?.();
+  if (item) toast(`背景音乐：${itemTitle(item)}`, { detail: "试听整稿和导出时会循环铺在人声下面，说话时自动压低", actions: [{ label: "撤销", run: () => ctx.undo() }] });
 }
 
 export function makeCue(type) {
   if (type === "silence") return createSilence({ duration: 3000, title: "停顿" });
-  if (type === "beep") return createBeep({ title: "提示音" });
+  if (type === "beep") return defaultCue();
   return createMusic({ title: "音乐" });
 }
 
 // ---- templates ----------------------------------------------------------------------------------------
 export function openTemplates() { $("templateDialog").returnValue = ""; $("templateDialog").showModal(); }
 function insertTemplate() {
-  const segments = buildExamPreset($("examType").value, Math.max(1, Math.min(20, Number($("sectionCount").value) || 3)), Number($("sectionRepeat").value) || 2, $("includeBeep").checked);
+  const chime = (id, title) => { const item = libraryItem(id); return item ? mediaSegment(item, "cue", { title }) : null; };
+  const cues = { start: () => chime("lib:exam-start-chime", "开始提示音"), section: (index) => (libraryItem(state.prefs.defaultCue) ? defaultCue({ title: `第 ${index} 题组提示音` }) : null), end: () => chime("lib:exam-end-chime", "结束提示音") };
+  const segments = buildExamPreset($("examType").value, Math.max(1, Math.min(20, Number($("sectionCount").value) || 3)), Number($("sectionRepeat").value) || 2, $("includeBeep").checked, cues);
   commit((p) => {
     const narrator = addSpeaker(NARRATOR, { texts: ["Listen carefully."], target: p });
     for (const segment of segments) if (segment.type === "speech") { segment.speaker = NARRATOR; segment.voice = narrator.voice; }
@@ -228,7 +394,7 @@ function insertTemplate() {
 const SHORTCUTS = [
   ["写稿", [["Enter", "下一句（对话自动换人）"], ["Shift Enter", "句内换行"], ["Tab / Shift Tab", "切换说话人"], ["Ctrl 1…9", "指定第 N 个角色"], ["W: / M: / 人名:", "行首输入即可识别角色"], ["Backspace（行首）", "与上一句合并"], ["Alt ↑ / ↓", "上移 / 下移"], ["Ctrl D", "复制当前句"], ["Ctrl Shift K", "删除当前句"]]],
   ["试听与导出", [["Ctrl Enter", "试听当前句"], ["空格", "播放 / 暂停（不在输入时）"], ["F5", "从头试听整稿"], ["Shift F5", "从当前句开始播放"], ["Esc", "停止播放"], ["Ctrl E", "导出音频"]]],
-  ["稿件", [["Ctrl N", "新建稿件"], ["Ctrl O", "打开工程文件"], ["Ctrl S", "保存工程文件（.mvsproj）"], ["Ctrl Shift V", "粘贴整稿"], ["Ctrl Z / Ctrl Y", "撤销 / 重做"], ["Ctrl F", "查找台词"], ["Ctrl A（未在输入时）", "全选"]]],
+  ["稿件", [["Ctrl N", "新建稿件"], ["Ctrl O", "打开工程文件"], ["Ctrl S", "保存工程文件（.mvsproj）"], ["Ctrl Shift V", "粘贴整稿"], ["Ctrl Shift B", "在当前句后插入提示音"], ["Ctrl Shift P", "在当前句后插入作答留白"], ["Ctrl Z / Ctrl Y", "撤销 / 重做"], ["Ctrl F", "查找台词"], ["Ctrl A（未在输入时）", "全选"]]],
 ];
 export function openHelp() {
   $("helpVersion").textContent = `声序 ${state.info?.version || ""} · 稿件自动保存在便携目录 UserData 中`;
@@ -244,6 +410,9 @@ export function openHelp() {
     "没有网络时，切换到顶部的“离线校听”，用本机机械音检查脚本、角色和停顿。",
     "已经试听过的句子会缓存在本机，导出时直接复用，整稿导出通常只需几秒。",
     "考试音频常用做法：选中整段对话 → 选择栏里点“再读一遍”，即可得到“播放两遍”。",
+    "整稿不用整理格式：直接粘贴或把 Word / TXT 拖进窗口，说话人、题号、选项、答案与译文会自动识别；被略过的内容可以在下方逐条恢复。",
+    "把音频文件拖进窗口会上传到“我的上传”并插入到当前位置；工具栏“背景音乐”可为整稿垫乐，说话时自动压低。",
+    "选中提示音后，右侧面板的下拉框可以直接换成库里的任意提示音，选中即试听。",
   ].map((tip) => `<li>${tip}</li>`).join("") }));
   $("helpDialog").showModal();
 }

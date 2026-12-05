@@ -4,6 +4,7 @@ import { tab, project, commit, castInfo, castEntry, speakerColor, voiceForSegmen
 import { voiceSummary } from "./voice-model.js";
 import { BEEP_PRESETS } from "../shared/beeps.js";
 import { estimateProjectSeconds } from "../shared/project.js";
+import { libraryChoices, libraryItem } from "./dialogs.js";
 
 let ctx = null;
 export let inspectorEditing = false;
@@ -193,28 +194,45 @@ function beepInspector(segment, index) {
   const ids = [segment.id];
   const pattern = el("select", { "aria-label": "提示音样式" }, Object.entries(BEEP_PRESETS).map(([key, preset]) => el("option", { value: key, text: `${preset.label} · ${preset.description}`, selected: key === segment.pattern || null })));
   pattern.addEventListener("change", () => edit(ids, (s) => { s.pattern = pattern.value; s.mediaId = ""; s.fileName = ""; s.duration = BEEP_PRESETS[pattern.value].defaultDuration; s.frequency = BEEP_PRESETS[pattern.value].defaultFrequency; }));
+  // Swap the sound right here: every library chime is one pick away and plays at once.
+  const groups = libraryChoices("cue");
+  const known = !segment.mediaId || groups.some((group) => group.items.some((item) => item.id === segment.mediaId));
+  const choice = el("select", { "aria-label": "提示音", class: "cue-choice" }, [
+    el("option", { value: "", text: "合成嘀声（可调样式与音高）", selected: !segment.mediaId || null }),
+    ...(known ? [] : [el("option", { value: segment.mediaId, text: segment.fileName || "音效文件", selected: true })]),
+    ...groups.map((group) => el("optgroup", { label: group.group }, group.items.map((item) => el("option", { value: item.id, text: item.title, selected: item.id === segment.mediaId || null })))),
+  ]);
+  choice.addEventListener("change", () => {
+    const item = libraryItem(choice.value);
+    edit(ids, (s) => {
+      if (!choice.value) { s.mediaId = ""; s.fileName = ""; s.gain = -12; return; }
+      if (!item) return;
+      Object.assign(s, { mediaId: item.id, fileName: item.title || item.filename || "音效文件", sourceDuration: item.duration || 0, trimStart: 0, trimDuration: 0, gain: 0 });
+    });
+    ctx.playLine(segment.id);
+  });
   const out = [head(`第 ${index + 1} 项 · 提示音`)];
+  out.push(section("", [
+    el("div", { class: "insp-row" }, [el("div", { class: "label" }, [el("span", { text: "声音" })]), choice]),
+    el("div", { class: "insp-actions" }, [
+      el("button", { class: "btn small", type: "button", html: `${icon("play", 14)}试听`, onclick: () => ctx.playLine(segment.id) }),
+      el("button", { class: "btn small ghost", type: "button", html: `${icon("bell", 14)}打开提示音库…`, onclick: () => ctx.openLibrary("cue", segment.id) }),
+    ]),
+  ]));
   if (segment.mediaId) {
-    out.push(section("音效文件", [
-      el("div", { class: "insp-row" }, [el("div", { class: "v-name", text: segment.fileName || "音效文件" }), el("div", { class: "muted", text: fmtTime(segment.sourceDuration || 0) })]),
-      el("div", { class: "insp-actions" }, [
-        el("button", { class: "btn small", type: "button", text: "换一个文件…", onclick: () => ctx.openLibrary("cue", segment.id) }),
-        el("button", { class: "btn small ghost", type: "button", text: "改用内置提示音", onclick: () => edit(ids, (s) => { s.mediaId = ""; s.fileName = ""; }) }),
-      ]),
+    out.push(section("", [
       slider({ label: "音量", value: Number(segment.gain) || 0, min: -30, max: 12, unit: " dB", onInput: (v) => edit(ids, (s) => { s.gain = v; }, "gain") }),
     ]));
   } else {
-    out.push(section("", [
+    out.push(section("合成嘀声", [
       el("div", { class: "insp-row" }, [el("div", { class: "label" }, [el("span", { text: "样式" })]), pattern]),
       slider({ label: "时长", value: Number(segment.duration) || 420, min: 120, max: 3000, step: 20, format: (v) => `${(v / 1000).toFixed(2)} 秒`, onInput: (v) => edit(ids, (s) => { s.duration = v; }, "duration") }),
       slider({ label: "音高", value: Number(segment.frequency) || 880, min: 200, max: 2000, step: 10, format: (v) => `${v} Hz`, onInput: (v) => edit(ids, (s) => { s.frequency = v; }, "frequency") }),
       slider({ label: "音量", value: Number(segment.gain) || -12, min: -30, max: 0, format: (v) => `${v} dB`, onInput: (v) => edit(ids, (s) => { s.gain = v; }, "gain") }),
-      el("button", { class: "btn small ghost", type: "button", html: `${icon("bell", 14)}使用提示音库里的文件…`, onclick: () => ctx.openLibrary("cue", segment.id) }),
     ]));
   }
   out.push(section("", [
     stepper({ label: "重复", value: Number(segment.repeat) || 1, max: 10, suffix: "次", onChange: (n) => edit(ids, (s) => { s.repeat = n; }) }),
-    el("button", { class: "btn small", type: "button", html: `${icon("play", 14)}试听`, onclick: () => ctx.playLine(segment.id) }),
   ]));
   return out;
 }
@@ -231,8 +249,9 @@ function musicInspector(segment, index) {
     out.push(section("剪辑", [
       slider({ label: "从第几秒开始", value: Number(segment.trimStart) || 0, min: 0, max, step: 0.5, format: (v) => `${v} 秒`, onInput: (v) => edit(ids, (s) => { s.trimStart = v; }, "trimStart") }),
       slider({ label: "播放时长", value: Number(segment.trimDuration) || 0, min: 0, max, step: 0.5, format: (v) => (v ? `${v} 秒` : "到结尾"), onInput: (v) => edit(ids, (s) => { s.trimDuration = v; }, "trimDuration") }),
-      slider({ label: "淡入", value: Number(segment.fadeIn) || 0, min: 0, max: 10, step: 0.5, format: (v) => `${v} 秒`, onInput: (v) => edit(ids, (s) => { s.fadeIn = v; }, "fadeIn") }),
-      slider({ label: "淡出", value: Number(segment.fadeOut) || 0, min: 0, max: 10, step: 0.5, format: (v) => `${v} 秒`, onInput: (v) => edit(ids, (s) => { s.fadeOut = v; }, "fadeOut") }),
+      // Fades are stored in milliseconds (as in 3.x projects); the sliders work in seconds.
+      slider({ label: "淡入", value: (Number(segment.fadeIn) || 0) / 1000, min: 0, max: 10, step: 0.5, format: (v) => `${v} 秒`, onInput: (v) => edit(ids, (s) => { s.fadeIn = Math.round(v * 1000); }, "fadeIn") }),
+      slider({ label: "淡出", value: (Number(segment.fadeOut) || 0) / 1000, min: 0, max: 10, step: 0.5, format: (v) => `${v} 秒`, onInput: (v) => edit(ids, (s) => { s.fadeOut = Math.round(v * 1000); }, "fadeOut") }),
       slider({ label: "音量", value: Number(segment.gain) || 0, min: -30, max: 12, unit: " dB", onInput: (v) => edit(ids, (s) => { s.gain = v; }, "gain") }),
       el("button", { class: "btn small", type: "button", html: `${icon("play", 14)}试听`, onclick: () => ctx.playLine(segment.id) }),
     ]));

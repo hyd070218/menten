@@ -6,7 +6,7 @@ let voices = [];
 let byName = new Map();
 
 export function setVoices(list) {
-  voices = (list || []).filter((voice) => voice?.shortName);
+  voices = sortVoices((list || []).filter((voice) => voice?.shortName));
   byName = new Map(voices.map((voice) => [voice.shortName, voice]));
   for (const voice of voices) voice._search = `${voiceSearchText(voice)} ${accentLabel(voice.locale)} ${(voice.personalities || []).map(tagLabel).join(" ")}`.toLowerCase();
 }
@@ -67,10 +67,37 @@ export const RECOMMENDED = {
     Female: ["zh-CN-XiaoxiaoNeural", "zh-CN-XiaoyiNeural"],
     Male: ["zh-CN-YunxiNeural", "zh-CN-YunjianNeural", "zh-CN-YunyangNeural"],
     narrator: ["zh-CN-YunyangNeural", "zh-CN-XiaoxiaoNeural"],
-    child: ["zh-CN-XiaoyiNeural"],
+    child: ["zh-CN-YunxiaNeural", "zh-CN-XiaoyiNeural"],
   },
 };
 export const RECOMMENDED_SET = new Set(Object.values(RECOMMENDED).flatMap((group) => Object.values(group).flat()));
+
+// Most listening and reading material uses American / British English or Mainland Mandarin, so those
+// voices come first everywhere (lists, search, suggestions); every other voice stays available after them.
+const RECOMMENDED_ORDER = new Map([...new Set(Object.values(RECOMMENDED).flatMap((group) => [...group.Female, ...group.Male, ...group.narrator, ...group.child]))].map((name, index) => [name, index]));
+/** prefer: "us" | "gb" | "zh" — which of the three common accents leads. */
+export function localeRank(locale = "", prefer = "us") {
+  const lead = prefer === "zh" ? ["zh-CN", "en-US", "en-GB"] : prefer === "gb" ? ["en-GB", "en-US", "zh-CN"] : ["en-US", "en-GB", "zh-CN"];
+  const at = lead.indexOf(locale);
+  if (at >= 0) return at;
+  if (/^en-/.test(locale)) return 3;
+  if (/^(zh|yue)-/.test(locale)) return 4;
+  return 5;
+}
+export function voiceRank(voice, prefer = "us") {
+  const recommended = RECOMMENDED_ORDER.get(voice.shortName);
+  return [localeRank(String(voice.locale || ""), prefer), recommended ?? 1000, /Multilingual/.test(voice.shortName) ? 1 : 0];
+}
+export function sortVoices(list, prefer = "us") {
+  const keyed = list.map((voice) => ({ voice, rank: voiceRank(voice, prefer) }));
+  keyed.sort((a, b) => a.rank[0] - b.rank[0] || (a.rank[0] >= 5 ? String(a.voice.locale).localeCompare(String(b.voice.locale)) : 0) || a.rank[1] - b.rank[1] || a.rank[2] - b.rank[2] || personName(a.voice).localeCompare(personName(b.voice)));
+  return keyed.map((item) => item.voice);
+}
+/** The recommended voices, leading with the preferred accent. */
+export function recommendedVoices(prefer = "us") {
+  const groups = prefer === "zh" ? ["zh", "en-us", "en-gb"] : prefer === "gb" ? ["en-gb", "en-us", "zh"] : ["en-us", "en-gb", "zh"];
+  return [...new Set(groups.flatMap((key) => [...RECOMMENDED[key].Female, ...RECOMMENDED[key].Male, ...RECOMMENDED[key].child]))];
+}
 
 const FEMALE_NAMES = new Set("mary lisa anna anne emma jenny jennifer kate katie sarah linda susan amy lucy lily alice jane helen julia sophie grace rose emily olivia ava mia ella chloe laura rachel jessica nancy betty karen sally kelly molly amanda diana nina tina wendy zoe ann jill joan judy liz maggie meg nora pam ruth tracy vicky yvonne clare claire ellen ms mrs miss madam woman girl lady mother mom mum sister aunt grandma waitress hostess daughter wife queen princess 女 女士 妈妈 母亲 姐姐 妹妹 奶奶 阿姨 小红 小丽 李华".split(" "));
 const MALE_NAMES = new Set("tom john mike michael david peter jack bob sam mark james paul steve steven bill jim tony ben dan daniel henry frank george harry jerry kevin larry nick robert ryan scott tim william alex adam andrew brian chris eric fred greg jason joe ken leo luke max oliver ray roger ted victor mr sir man boy gentleman father dad brother uncle grandpa waiter husband son king prince professor 男 先生 爸爸 父亲 哥哥 弟弟 爷爷 叔叔 小明 小刚".split(" "));

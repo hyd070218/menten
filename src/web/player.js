@@ -1,4 +1,5 @@
 import { api } from "./api.js";
+import { BED_DUCK_DB, BED_RAMP } from "../shared/project.js";
 
 /**
  * Client-side sequencer. Each line is fetched as its own clip (cached on disk by the backend and
@@ -37,12 +38,53 @@ export class Player extends EventTarget {
     this.speed = 1;
     this.timer = null;
     this.scope = "";
+    this.bedConfig = null; // { url, volume, duck } — background music under whole-script playback
+    this.bedAudio = null;
+    this.bedDucked = false;
+    this.bedTimer = null;
+  }
+
+  // ---- background music bed (mirrors the export: loops, dips while someone speaks) ----
+  setBed(config) {
+    this.bedConfig = config || null;
+    this.syncBed();
+  }
+  bedActive() { return Boolean(this.bedConfig) && this.scope === "project"; }
+  syncBed() {
+    if (!this.bedActive() || this.state === "idle") { this.rampBed(0, 0.5, () => { this.bedAudio?.pause(); if (this.bedAudio) this.bedAudio.currentTime = 0; }); return; }
+    if (this.state === "paused") { this.bedAudio?.pause(); return; }
+    const { url } = this.bedConfig;
+    if (!this.bedAudio) { this.bedAudio = new Audio(); this.bedAudio.loop = true; this.bedAudio.volume = 0; }
+    if (this.bedAudio.dataset.url !== url) { this.bedAudio.src = url; this.bedAudio.dataset.url = url; this.bedAudio.volume = 0; }
+    if (this.bedAudio.paused) this.bedAudio.play().catch(() => {});
+    this.rampBed(this.bedTarget(), this.bedAudio.volume < 0.01 ? 1.5 : BED_RAMP.up);
+  }
+  bedTarget() {
+    const base = Math.max(0, Math.min(1, this.bedConfig?.volume || 0));
+    return this.bedDucked && this.bedConfig?.duck ? base * 10 ** (-BED_DUCK_DB / 20) : base;
+  }
+  duckBed(on) {
+    if (this.bedDucked === on) return;
+    this.bedDucked = on;
+    if (this.bedActive() && this.bedAudio && !this.bedAudio.paused) this.rampBed(this.bedTarget(), on ? BED_RAMP.down : BED_RAMP.up);
+  }
+  rampBed(target, seconds, done = null) {
+    clearInterval(this.bedTimer);
+    const audio = this.bedAudio;
+    if (!audio) { done?.(); return; }
+    const from = audio.volume, steps = Math.max(1, Math.round(seconds * 1000 / 30));
+    let n = 0;
+    this.bedTimer = setInterval(() => {
+      n += 1;
+      audio.volume = Math.max(0, Math.min(1, from + (target - from) * n / steps));
+      if (n >= steps) { clearInterval(this.bedTimer); this.bedTimer = null; done?.(); }
+    }, 30);
   }
 
   get audio() { return this.audios[this.active]; }
 
   emitEvent(type, detail = {}) { this.dispatchEvent(new CustomEvent(type, { detail })); }
-  setState(value) { if (this.state !== value) { this.state = value; this.emitEvent("state", { state: value, scope: this.scope }); } }
+  setState(value) { if (this.state !== value) { this.state = value; this.syncBed(); this.emitEvent("state", { state: value, scope: this.scope }); } }
 
   buildItems(segments, { gaps = true } = {}) {
     const items = [];
@@ -73,6 +115,7 @@ export class Player extends EventTarget {
   play(segments, { start = null, scope = "project", gaps = true } = {}) {
     this.stop(true);
     this.scope = scope;
+    this.bedDucked = false;
     this.items = this.buildItems(segments, { gaps });
     if (!this.items.length) { this.emitEvent("empty"); return false; }
     const index = start ? this.items.findIndex((item) => item.id === start) : 0;
@@ -119,6 +162,7 @@ export class Player extends EventTarget {
       this.emitEvent("item", { item, index: this.index });
       try {
         if (item.kind === "gap") {
+          this.duckBed(false);
           this.setState("playing");
           await this.wait(item.ms, token);
         } else {
@@ -129,8 +173,12 @@ export class Player extends EventTarget {
           item.replyFinal = Promise.resolve(reply);
           if (Number.isFinite(reply.duration) && reply.duration > 0) item.seconds = reply.duration;
           this.prefetch(this.index + 1);
+          this.duckBed(item.segment.type === "speech");
           await this.playUrl(reply.url, item, token);
           if (token !== this.token) return;
+          // Like the export, lines closer than the bridge gap keep the music down.
+          const next = this.items[this.index + 1];
+          if (item.after / 1000 >= BED_RAMP.bridge || next?.kind !== "clip" || next.segment.type !== "speech" || (next.before || 0) + item.after >= BED_RAMP.bridge * 1000) this.duckBed(false);
           await this.wait(item.after, token);
         }
       } catch (error) {

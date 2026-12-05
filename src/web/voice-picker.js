@@ -1,7 +1,7 @@
 import { $, el, escapeHtml, debounce } from "./dom.js";
 import { icon } from "./icons.js";
-import { state, toggleFavorite, rememberVoice } from "./store.js";
-import { allVoices, getVoice, accentLabel, genderLabel, personName, tagLabel, RECOMMENDED, defaultAuditionText, languageOf } from "./voice-model.js";
+import { state, project, toggleFavorite, rememberVoice } from "./store.js";
+import { allVoices, getVoice, accentLabel, genderLabel, personName, tagLabel, RECOMMENDED_SET, defaultAuditionText, languageOf, sortVoices, recommendedVoices } from "./voice-model.js";
 
 let ctx = null;
 let options = null;
@@ -10,10 +10,12 @@ let gender = "all";
 let rows = [];
 let active = -1;
 let auditioning = "";
+let prefer = "us"; // which common accent leads the lists: "us" | "gb" | "zh"
 
+// The three accents most listening material uses come first; the rest stay one click away.
 const CHIPS = [
-  ["recommended", "推荐"], ["en-us", "美式英语"], ["en-gb", "英式英语"], ["en-other", "其他英语"],
-  ["zh", "普通话"], ["zh-other", "粤语·台湾·方言"], ["other", "其他语言"], ["favorites", "收藏"], ["recents", "最近"], ["all", "全部"],
+  ["recommended", "推荐"], ["en-us", "美式英语"], ["en-gb", "英式英语"], ["zh", "普通话"], ["favorites", "收藏"], ["recents", "最近"],
+  ["en-other", "其他英语"], ["zh-other", "粤语·台湾·方言"], ["other", "其他语言"], ["all", "全部"],
 ];
 
 export function initVoicePicker(context) {
@@ -72,8 +74,11 @@ export function openVoicePicker(config) {
   $("voiceSearch").value = "";
   const current = getVoice(config.current);
   const locale = String(current?.locale || "");
-  chip = /^en-US/.test(locale) && !RECOMMENDED["en-us"].Female.concat(RECOMMENDED["en-us"].Male).includes(config.current) ? "en-us"
-    : /^en-GB/.test(locale) ? "en-gb" : "recommended";
+  const sampleLanguage = config.sample ? languageOf([config.sample]) : "";
+  prefer = sampleLanguage === "zh" || (!sampleLanguage && /^zh-CN$/.test(locale)) ? "zh" : /^en-GB/.test(locale) || (!locale && (config.accent || project()?.settings?.accent) === "gb") ? "gb" : "us";
+  chip = !config.current || RECOMMENDED_SET.has(config.current) ? "recommended"
+    : /^en-US/.test(locale) ? "en-us" : /^en-GB/.test(locale) ? "en-gb" : locale === "zh-CN" ? "zh"
+    : /^en-/.test(locale) ? "en-other" : /^(zh|yue)-/.test(locale) ? "zh-other" : "other";
   gender = "all";
   for (const item of $("voiceGender").querySelectorAll("button")) item.setAttribute("aria-pressed", String(item.dataset.gender === "all"));
   $("auditionText").value = config.sample || "";
@@ -121,12 +126,10 @@ function candidates() {
   const query = $("voiceSearch").value.trim().toLowerCase();
   const voices = allVoices();
   let list;
-  if (query) list = voices.filter((voice) => query.split(/\s+/).every((term) => voice._search.includes(term)));
-  else if (chip === "recommended") {
-    const order = [...RECOMMENDED["en-us"].Female, ...RECOMMENDED["en-us"].Male, ...RECOMMENDED["en-gb"].Female, ...RECOMMENDED["en-gb"].Male, ...RECOMMENDED["en-us"].child, ...RECOMMENDED.zh.Female, ...RECOMMENDED.zh.Male];
-    list = [...new Set(order)].map(getVoice).filter(Boolean);
-  } else if (chip === "recents") list = state.prefs.recents.map(getVoice).filter(Boolean);
-  else list = voices.filter((voice) => matchesChip(voice, chip));
+  if (query) list = sortVoices(voices.filter((voice) => query.split(/\s+/).every((term) => voice._search.includes(term))), prefer);
+  else if (chip === "recommended") list = recommendedVoices(prefer).map(getVoice).filter(Boolean);
+  else if (chip === "recents") list = state.prefs.recents.map(getVoice).filter(Boolean);
+  else list = sortVoices(voices.filter((voice) => matchesChip(voice, chip)), prefer);
   if (gender !== "all") list = list.filter((voice) => voice.gender === gender);
   return list;
 }

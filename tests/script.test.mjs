@@ -28,7 +28,8 @@ test("untagged dialogue alternates two speakers", () => {
 
 test("reading mode splits paragraphs, lines, sentences and a fixed count", () => {
   const text = "First paragraph one. Still first.\n\nSecond paragraph.\nSecond line.\n\nThird.";
-  assert.equal(parseDraft(text, { mode: "reading", split: "paragraph" }).length, 3);
+  assert.equal(parseDraft(text, { mode: "reading", split: "blank" }).length, 3);
+  assert.equal(parseDraft(text, { mode: "reading", split: "paragraph" }).length, 4);
   assert.equal(parseDraft(text, { mode: "reading", split: "line" }).length, 4);
   assert.equal(parseDraft(text, { mode: "reading", split: "sentence" }).length, 5);
   assert.equal(parseDraft(text, { mode: "reading", split: "count", count: 2 }).length, 2);

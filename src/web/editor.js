@@ -1,7 +1,8 @@
 import { $, el, escapeHtml, fmtSeconds, openMenu, toast, autoGrow, confirmDialog } from "./dom.js";
 import { icon } from "./icons.js";
 import { state, tab, project, commit, castInfo, castEntry, speakerColor, addSpeaker, emit, NARRATOR } from "./store.js";
-import { nextSpeaker, makeLine, speakerPrefix, parseDraft, unitsToSegments, duplicateSegments, joinText } from "./ops.js";
+import { nextSpeaker, makeLine, speakerPrefix, analyzeDraft, unitsToSegments, duplicateSegments, joinText } from "./ops.js";
+import { describeAnalysis } from "../shared/script-analyzer.js";
 import { splitSpeechAt, matchesSegment } from "../shared/editing.js";
 import { BEEP_PRESETS } from "../shared/beeps.js";
 import { voiceSummary } from "./voice-model.js";
@@ -303,7 +304,10 @@ function onPaste(event) {
   if (!segment) return;
   event.preventDefault();
   const target = project();
-  const units = parseDraft(text, { mode: target.settings.scriptMode, split: "paragraph" });
+  // A reading project keeps pasted text as narration; otherwise let recognition decide (an article pasted
+  // into a dialogue is read by the narrator, not split between two speakers).
+  const analysis = analyzeDraft(text, { mode: target.settings.scriptMode === "reading" ? "reading" : "auto", split: "paragraph" });
+  const units = analysis.units;
   if (!units.length) return;
   const area = event.target;
   const before = area.value.slice(0, area.selectionStart);
@@ -312,7 +316,7 @@ function onPaste(event) {
   commit((p) => {
     const voices = {};
     for (const unit of units) voices[unit.speaker] = (castEntry(unit.speaker, p) || addSpeaker(unit.speaker, { texts: units.filter((u) => u.speaker === unit.speaker).map((u) => u.text), target: p })).voice;
-    const created = unitsToSegments(units, { mode: p.settings.scriptMode, voices });
+    const created = unitsToSegments(units, { mode: analysis.kind, voices });
     const own = p.segments[index];
     if (!before.trim() && !after.trim()) {
       p.segments.splice(index, 1, ...created);
@@ -324,7 +328,12 @@ function onPaste(event) {
     lastId = created.at(-1).id;
   });
   setCurrent(lastId, { focus: true, caret: "end" });
-  toast(`已粘贴为 ${units.length} 句`, { detail: "说话人已按 “W:” “M:” 或人名前缀自动识别" });
+  const summary = describeAnalysis(analysis);
+  const detail = [summary.headline, summary.dropped.length ? `已略过 ${summary.dropped.join("、")}` : ""].filter(Boolean).join(" · ");
+  toast(`已粘贴为 ${units.length} 句`, {
+    detail,
+    actions: [{ label: "在整稿里核对", run: () => { ctx.undo(); ctx.openComposer(text); } }],
+  });
 }
 
 function onKeyDown(event) {

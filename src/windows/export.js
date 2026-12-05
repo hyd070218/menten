@@ -6,6 +6,7 @@ import { spawn } from "node:child_process";
 import { SAMPLE_RATE, sha256 } from "./speech.js";
 import { wavHeader } from "./audio-utils.js";
 import { normalizeVoice, safeFilename } from "../shared/ssml.js";
+import { normalizeBed, bedGainDb, duckRegions, BED_DUCK_DB, BED_RAMP } from "../shared/project.js";
 
 export function runFfmpeg(ffmpeg, args, job = null) {
   return new Promise((resolve, reject) => {
@@ -65,7 +66,7 @@ export function uniquePath(directory, filename) {
   return path.join(directory, `${stem}-${Date.now()}${ext}`);
 }
 
-export function createRenderer({ speech, dataRoot, ffmpeg, renderMedia, log = () => {} }) {
+export function createRenderer({ speech, dataRoot, ffmpeg, renderMedia, mediaFile = null, log = () => {} }) {
   const pcmRoot = path.join(dataRoot, "cache", "pcm");
   const renderRoot = path.join(dataRoot, "cache", "renders");
   for (const dir of [pcmRoot, renderRoot]) fs.mkdirSync(dir, { recursive: true });
@@ -80,6 +81,69 @@ export function createRenderer({ speech, dataRoot, ffmpeg, renderMedia, log = ()
     // As in 3.x, mark mechanical proof-listening renders so they are not mistaken for the final audio.
     if (settings.speechMode === "offline" && !base.endsWith("离线校听")) base = `${base}-离线校听`;
     return { format, bitrate, sampleRate, normalize: settings.normalizeAudio !== false, filename: `${purpose === "preview" ? "预览-" : ""}${base}.${format}` };
+  }
+
+  // A bed loops for as long as the programme runs. Most tracks fade out at the end, which would leave a hole
+  // at every repeat, so the bed is played from a copy whose fade-out is cut and whose end crossfades into its
+  // start: looped, it runs on without a gap. Made once per file version (mono WAV in the cache).
+  const loopRoot = path.join(dataRoot, "cache", "loops");
+  const loopsInFlight = new Map();
+  function seamlessLoop(file, job = null) {
+    const stat = fs.statSync(file);
+    const key = sha256(`loop-v1|${file}|${stat.size}|${stat.mtimeMs}`).slice(0, 40);
+    const output = path.join(loopRoot, `${key}.wav`);
+    if (fs.existsSync(output)) return Promise.resolve(output);
+    if (loopsInFlight.has(key)) return loopsInFlight.get(key);
+    const work = (async () => {
+      fs.mkdirSync(loopRoot, { recursive: true });
+      const plain = path.join(loopRoot, `${key}.plain.wav`);
+      const temp = path.join(loopRoot, `${key}.tmp.wav`);
+      try {
+        // At most ten minutes of a long upload: plenty for a background loop.
+        await runFfmpeg(ffmpeg, ["-y", "-t", "600", "-i", file, "-vn", "-ac", "1", "-ar", String(SAMPLE_RATE), "-c:a", "pcm_s16le", plain], job);
+        const length = Math.max(0, fs.statSync(plain).size - 44) / 2 / SAMPLE_RATE;
+        if (length < 8) { fs.renameSync(plain, output); return output; }
+        const cut = Math.min(4, length * 0.1);
+        const cross = Math.min(2.5, length / 8);
+        const end = length - cut;
+        // Equal-power crossfade built by hand (fade out + fade in, summed): acrossfade drops a seam whose two
+        // pieces are exactly as long as the fade.
+        const graph = `[0:a]asplit=3[a][b][c];`
+          + `[a]atrim=start=${(end - cross).toFixed(3)}:end=${end.toFixed(3)},asetpts=PTS-STARTPTS,afade=t=out:st=0:d=${cross.toFixed(3)}:curve=qsin[tail];`
+          + `[b]atrim=end=${cross.toFixed(3)},asetpts=PTS-STARTPTS,afade=t=in:st=0:d=${cross.toFixed(3)}:curve=qsin[head];`
+          + `[tail][head]amerge=inputs=2,pan=mono|c0=c0+c1[seam];`
+          + `[c]atrim=start=${cross.toFixed(3)}:end=${(end - cross).toFixed(3)},asetpts=PTS-STARTPTS[mid];[seam][mid]concat=n=2:v=0:a=1[out]`;
+        await runFfmpeg(ffmpeg, ["-y", "-i", plain, "-filter_complex", graph, "-map", "[out]", "-ac", "1", "-ar", String(SAMPLE_RATE), "-c:a", "pcm_s16le", temp], job);
+        fs.renameSync(temp, output);
+        return output;
+      } finally {
+        fs.rmSync(plain, { force: true });
+        fs.rmSync(temp, { force: true });
+        loopsInFlight.delete(key);
+      }
+    })();
+    loopsInFlight.set(key, work);
+    return work;
+  }
+
+  // Integrated loudness of a bed file, measured once per file version.
+  const loudnessCache = new Map();
+  async function measureLoudness(file, job) {
+    const stat = fs.statSync(file);
+    const key = `${file}|${stat.size}|${stat.mtimeMs}`;
+    if (loudnessCache.has(key)) return loudnessCache.get(key);
+    const text = await new Promise((resolve) => {
+      const child = spawn(ffmpeg, ["-hide_banner", "-nostdin", "-nostats", "-t", "300", "-i", file, "-af", "ebur128", "-f", "null", "-"], { windowsHide: true });
+      job?.children.add(child);
+      let output = "";
+      child.stderr.on("data", (chunk) => { output = (output + chunk.toString()).slice(-4000); });
+      child.on("error", () => resolve(""));
+      child.on("close", () => { job?.children.delete(child); resolve(output); });
+    });
+    const match = /I:\s+(-?[\d.]+) LUFS/.exec(text.slice(text.lastIndexOf("Summary")));
+    const value = match ? Number(match[1]) : null;
+    loudnessCache.set(key, Number.isFinite(value) && value < 0 ? value : null);
+    return loudnessCache.get(key);
   }
 
   function updateProgress(job, percent, message) {
@@ -136,9 +200,19 @@ export function createRenderer({ speech, dataRoot, ffmpeg, renderMedia, log = ()
       if (segment.type === "music" && !segment.mediaId) throw new Error(`“${segment.title || "音乐"}”没有关联音频文件`);
     }
     const keys = new Map(audible.map((segment) => [segment.id, sha256(JSON.stringify(speech.describe(requestFor(segment)).descriptor))]));
+    const bedSettings = normalizeBed(settings.backgroundMusic);
+    let bed = null;
+    if (bedSettings && mediaFile) {
+      let file = "";
+      try { file = mediaFile(bedSettings.mediaId); } catch (error) { throw new Error(`背景音乐“${bedSettings.title}”无法使用：${error.message}`); }
+      const loudness = await measureLoudness(file, job);
+      const stat = fs.statSync(file);
+      bed = { file, gain: bedGainDb(bedSettings, loudness), duck: bedSettings.duck, size: stat.size };
+    }
     const descriptor = {
-      v: 7, format: out.format, bitrate: out.bitrate, sampleRate: out.sampleRate, normalize: out.normalize,
+      v: 8, format: out.format, bitrate: out.bitrate, sampleRate: out.sampleRate, normalize: out.normalize,
       leading: Number(settings.leadingSilence) || 0, trailing: Number(settings.trailingSilence) || 0,
+      bed: bed ? { id: bedSettings.mediaId, size: bed.size, gain: Math.round(bed.gain * 10) / 10, duck: bed.duck } : null,
       items: active.map((segment) => ({ key: keys.get(segment.id) || null, type: segment.type, duration: segment.type === "silence" ? Number(segment.duration) || 0 : 0, repeat: Math.max(1, Math.min(20, Number(segment.repeat) || 1)), before: segment.type === "speech" ? Number(segment.pauseBefore) || 0 : 0, after: segment.type === "speech" ? Number(segment.pauseAfter) || 0 : 0 })),
     };
     const renderKey = sha256(JSON.stringify(descriptor));
@@ -208,13 +282,35 @@ export function createRenderer({ speech, dataRoot, ffmpeg, renderMedia, log = ()
     } finally { fs.closeSync(fd); }
     if (!samples) throw new Error("没有可输出的音频内容");
 
-    // 4. Encode.
-    updateProgress(job, 93, out.normalize ? "正在统一响度并编码" : "正在编码");
+    // 4. Mix the background bed (if any), normalise and encode.
+    updateProgress(job, 93, bed ? "正在混入背景音乐并编码" : out.normalize ? "正在统一响度并编码" : "正在编码");
     const output = path.join(job.directory, out.filename);
-    if (out.format === "wav" && !out.normalize && out.sampleRate === SAMPLE_RATE) fs.renameSync(master, output);
+    if (out.format === "wav" && !out.normalize && !bed && out.sampleRate === SAMPLE_RATE) fs.renameSync(master, output);
     else {
       const args = ["-y", "-i", master];
-      if (out.normalize) args.push("-af", "loudnorm=I=-16:TP=-1.5:LRA=11");
+      const total = samples / SAMPLE_RATE;
+      const finalFilters = out.normalize ? ["loudnorm=I=-16:TP=-1.5:LRA=11"] : [];
+      if (bed) {
+        // Loop the bed under the whole programme and dip it while lines are spoken. The dips come from the
+        // timeline we just built, so they are exact and independent of how loud each voice is. The graph is
+        // written to a file: long scripts would overflow the Windows command line, and the FFmpeg 4.1 build
+        // in the portable package supports -filter_complex_script, amerge and pan.
+        let loop = bed.file;
+        try { loop = await seamlessLoop(bed.file, job); } catch (error) { if (job.cancelled) throw error; log(`bed loop: ${error.message}`); }
+        args.push("-stream_loop", "-1", "-i", loop);
+        const fadeIn = Math.min(2, total / 4), fadeOut = Math.min(3, total / 3);
+        const steps = [`aresample=${SAMPLE_RATE}`, "aformat=sample_fmts=fltp:channel_layouts=mono", `volume=${bed.gain.toFixed(2)}dB`];
+        if (bed.duck && timeline.length) {
+          const { down, up } = BED_RAMP;
+          const terms = duckRegions(timeline).map(({ start, end }) => `max(0,min(1,min((t-${(start - down).toFixed(3)})/${down},(${(end + up).toFixed(3)}-t)/${up})))`);
+          steps.push(`volume='pow(10,-${BED_DUCK_DB}/20*min(1,${terms.join("+")}))':eval=frame`);
+        }
+        steps.push(`afade=t=in:st=0:d=${fadeIn.toFixed(2)}`, `afade=t=out:st=${Math.max(0, total - fadeOut).toFixed(3)}:d=${fadeOut.toFixed(2)}`, `atrim=0:${total.toFixed(3)}`);
+        const graph = `[1:a]${steps.join(",")}[bg];[0:a]aformat=sample_fmts=fltp:channel_layouts=mono[voice];[voice][bg]amerge=inputs=2,pan=mono|c0=c0+c1${finalFilters.length ? "," + finalFilters.join(",") : ""}[mix]`;
+        const script = path.join(job.directory, "bed-graph.txt");
+        fs.writeFileSync(script, graph);
+        args.push("-filter_complex_script", script, "-map", "[mix]");
+      } else if (finalFilters.length) args.push("-af", finalFilters.join(","));
       args.push("-ar", String(out.sampleRate), "-ac", "1");
       if (out.format === "wav") args.push("-c:a", "pcm_s16le", "-fflags", "+bitexact", "-map_metadata", "-1");
       else args.push("-c:a", "libmp3lame", "-b:a", `${out.bitrate}k`, "-id3v2_version", "3");
@@ -305,5 +401,5 @@ export function createRenderer({ speech, dataRoot, ffmpeg, renderMedia, log = ()
   }
   setInterval(cleanup, 20 * 60 * 1000).unref();
 
-  return { start, cancel, publicJob, get: (id) => jobs.get(id), running: () => [...jobs.values()].filter((job) => job.status === "running").length };
+  return { start, cancel, publicJob, seamlessLoop, get: (id) => jobs.get(id), running: () => [...jobs.values()].filter((job) => job.status === "running").length };
 }

@@ -15,7 +15,9 @@ import { initCast, renderCast, setSpeakerVoice, ensureSpeakerForNewProject } fro
 import { initInspector, renderInspector, inspectorEditing, focusInspectorField } from "./inspector.js";
 import { initVoicePicker, openVoicePicker } from "./voice-picker.js";
 import { initComposer, openComposer, closeComposer, composerOpen, addDraft, previewText, highlightDraft } from "./composer.js";
-import { initDialogs, openExport, openLibrary, openTemplates, openHelp, openDisplay, makeCue, saveProjectFile, exporting } from "./dialogs.js";
+import { initDialogs, openExport, openLibrary, openTemplates, openHelp, openDisplay, makeCue, saveProjectFile, exporting, loadLibrary, libraryItem, mediaSegment, defaultCue, setBed, uploadFiles } from "./dialogs.js";
+import { setCueFactory } from "./ops.js";
+import { BED_LEVELS, bedGainDb, createMusic } from "../shared/project.js";
 import { migrateProject, estimateProjectSeconds } from "../shared/project.js";
 
 const SAMPLE_DIALOGUE = `W: Hi Tom. Did you finish the history project?
@@ -38,7 +40,7 @@ const ctx = {
   pickVoice: openVoicePicker, pickLineVoice, pickVoiceForLines, addSpeakerFlow,
   setSpeaker, insertCue, insertSegments: (segments) => insertSegments(segments, { position: "after" }),
   openLibrary, openExport, focusInspector, undo: () => doUndo(-1), setEngine, refreshSelection, afterInsert, renderTabs,
-  applyDisplay, pickDocument, repeatBlock,
+  applyDisplay, pickDocument, readDocument, repeatBlock, refreshBed: () => renderBed(), openComposer: (text) => openComposer(text),
 };
 
 // ---- clip requests -------------------------------------------------------------------------------------
@@ -93,6 +95,7 @@ function renderHeader() {
     : "W: Hi Tom, did you finish the history project?\nM: Almost. I still need to add the timeline.\nW: Do you want to work on it together after class?";
   renderSaveState();
   renderHealth();
+  renderBed();
 }
 const renderStats = debounce(() => {
   const target = project();
@@ -151,7 +154,36 @@ darkQuery.addEventListener?.("change", applyDisplay);
 function playSegments(segments, options = {}) {
   filePlayer.pause();
   playbackScope = options;
+  player.setBed(options.scope === "project" ? bedConfig() : null);
   return player.play(segments, options);
+}
+/** What the player needs to preview the project's background music. */
+function bedConfig(target = project()) {
+  const bed = target?.settings.backgroundMusic;
+  if (!bed) return null;
+  const item = libraryItem(bed.mediaId);
+  return { url: `/api/media/${encodeURIComponent(bed.mediaId)}/loop`, volume: 10 ** (bedGainDb(bed, item?.loudness ?? bed.loudness) / 20), duck: bed.duck };
+}
+function renderBed() {
+  const bed = project()?.settings.backgroundMusic;
+  const button = $("bedBtn");
+  button.classList.toggle("on", Boolean(bed));
+  $("bedLabel").textContent = bed ? `${bed.title} · ${BED_LEVELS[bed.level].label}` : "背景音乐";
+  button.title = bed ? `背景音乐：${bed.title}（${BED_LEVELS[bed.level].label}${bed.duck ? "，说话时自动压低" : ""}）` : "背景音乐：循环铺满整稿，有人说话时自动压低";
+  if (player.scope === "project") player.setBed(bedConfig());
+}
+function bedMenu(anchor) {
+  const bed = project().settings.backgroundMusic;
+  if (!bed) { openLibrary("music", null, { purpose: "bed" }); return; }
+  openMenu(anchor, [
+    { label: "音量", header: true },
+    ...Object.entries(BED_LEVELS).map(([key, level]) => ({ label: level.label, checked: bed.level === key, run: () => setBed(undefined, { level: key }) })),
+    "-",
+    { label: "有人说话时自动压低", checked: bed.duck, icon: bed.duck ? "check" : null, run: () => setBed(undefined, { duck: !bed.duck }) },
+    { label: "试听整稿（含背景音乐）", icon: "play", hint: "F5", run: () => playFrom(null) },
+    { label: "更换背景音乐…", icon: "music", run: () => openLibrary("music", null, { purpose: "bed" }) },
+    { label: "移除背景音乐", icon: "trash", danger: true, run: () => setBed(null) },
+  ]);
 }
 let playbackScope = {};
 function playLine(id) {
@@ -356,19 +388,25 @@ function doUndo(direction) {
 }
 let pendingDocument = null;
 function pickDocument(callback) { pendingDocument = callback; $("documentFileInput").click(); }
+/** Extract the text of a DOC / DOCX / TXT / MD file; resolves to null on failure (after telling the user). */
+async function readDocument(file) {
+  if (/\.(mvsproj)$/i.test(file.name)) { openProjectFiles([file]); return null; }
+  const close = toast(`正在读取 ${file.name}…`, { timeout: 30000 });
+  try {
+    const result = await api.extractDocument(file);
+    close();
+    toast(`已读取 ${file.name}`, { detail: `${result.characters} 个字符，已自动识别；核对后点“加入稿件”` });
+    return result.text;
+  } catch (error) { close(); toast(error.message, { error: true }); return null; }
+}
 $("documentFileInput").addEventListener("change", async () => {
   const file = $("documentFileInput").files?.[0];
   $("documentFileInput").value = "";
   if (!file) return;
   const callback = pendingDocument || ((text) => openComposer(text));
   pendingDocument = null;
-  const close = toast(`正在读取 ${file.name}…`, { timeout: 30000 });
-  try {
-    const result = await api.extractDocument(file);
-    close();
-    callback(result.text);
-    toast(`已读取 ${file.name}`, { detail: `${result.characters} 个字符，确认分句和角色后点击“加入稿件”` });
-  } catch (error) { close(); toast(error.message, { error: true }); }
+  const text = await readDocument(file);
+  if (text != null) callback(text);
 });
 async function openProjectFiles(files) {
   let opened = 0;
@@ -428,14 +466,17 @@ function wire() {
   });
   $("playAll").addEventListener("click", () => { if (player.scope === "project" && player.state !== "idle") player.stop(); else playFrom(null); });
   $("exportBtn").addEventListener("click", openExport);
+  $("bedBtn").addEventListener("click", (event) => bedMenu(event.currentTarget));
 
   $("openComposer").addEventListener("click", () => openComposer());
   $("importDocument").addEventListener("click", () => pickDocument((text) => openComposer(text)));
   $("insertMenuBtn").addEventListener("click", (event) => openMenu(event.currentTarget, [
     { label: "一句台词", icon: "plus", hint: "Alt Enter", run: () => { const index = project().segments.findIndex((segment) => segment.id === tab().ui.current); insertAfter(index >= 0 ? index : project().segments.length - 1); } },
-    { label: "停顿（作答留白）", icon: "pauseGap", run: () => insertCue("silence") },
-    { label: "提示音", icon: "bell", run: () => insertCue("beep") },
-    { label: "音乐…", icon: "music", run: () => insertCue("music") },
+    { label: "停顿（作答留白）", icon: "pauseGap", hint: "Ctrl Shift P", run: () => insertCue("silence") },
+    { label: `提示音（${libraryItem(state.prefs.defaultCue)?.title || "默认"}）`, icon: "bell", hint: "Ctrl Shift B", run: () => insertCue("beep") },
+    { label: "从提示音库选择…", icon: "bell", run: () => openLibrary("cue") },
+    { label: "音乐片段…", icon: "music", run: () => insertCue("music") },
+    { label: "背景音乐…", icon: "waves", run: () => openLibrary("music", null, { purpose: "bed" }) },
     "-",
     { label: "考试模板…", icon: "layout", run: openTemplates },
     { label: "粘贴整稿…", icon: "paste", hint: "Ctrl Shift V", run: () => openComposer() },
@@ -467,14 +508,14 @@ function wire() {
   const quickAdd = async () => {
     const text = quick.value.trim();
     if (!text) { quick.focus(); toast("先在框里写几句，或者点“填入示例”"); return; }
-    if (await addDraft({ text, mode: project().settings.scriptMode })) quick.value = "";
+    if (await addDraft({ text })) quick.value = "";
   };
   $("quickStartAdd").addEventListener("click", quickAdd);
   quick.addEventListener("keydown", (event) => { if ((event.ctrlKey || event.metaKey) && event.key === "Enter") { event.preventDefault(); quickAdd(); } });
   $("quickStartListen").addEventListener("click", () => {
     const text = quick.value.trim();
     if (!text) { toast("先在框里写几句"); return; }
-    playSegments(previewText(text, project().settings.scriptMode), { scope: "draft" });
+    playSegments(previewText(text), { scope: "draft" });
   });
   $("sampleDialogue").addEventListener("click", () => {
     if (project().settings.scriptMode !== "dialogue") commit((p) => { p.settings.scriptMode = "dialogue"; }, { kind: "settings" });
@@ -522,13 +563,17 @@ function wire() {
     event.preventDefault();
     const projects = files.filter((file) => /\.(mvsproj|json)$/i.test(file.name));
     const documents = files.filter((file) => /\.(txt|docx?|md)$/i.test(file.name));
+    const audio = files.filter((file) => /\.(mp3|wav|m4a|aac|ogg|oga|flac|wma|opus|webm)$/i.test(file.name) || file.type.startsWith("audio/"));
+    document.body.classList.remove("file-drag");
     if (projects.length) openProjectFiles(projects);
-    else if (documents.length) {
-      const dt = new DataTransfer(); dt.items.add(documents[0]);
-      $("documentFileInput").files = dt.files;
-      $("documentFileInput").dispatchEvent(new Event("change"));
-    }
+    else if (documents.length) readDocument(documents[0]).then((text) => { if (text != null) openComposer(text); });
+    else if (audio.length) importAudio(audio);
+    else toast("不支持这种文件", { detail: "可以拖入 DOC / DOCX / TXT 文稿、.mvsproj 工程或常见音频文件" });
   });
+  let dragDepth = 0;
+  document.addEventListener("dragenter", (event) => { if ([...(event.dataTransfer?.types || [])].includes("Files")) { dragDepth += 1; document.body.classList.add("file-drag"); } });
+  document.addEventListener("dragleave", () => { dragDepth = Math.max(0, dragDepth - 1); if (!dragDepth) document.body.classList.remove("file-drag"); });
+  document.addEventListener("drop", () => { dragDepth = 0; document.body.classList.remove("file-drag"); }, true);
 }
 
 function typingTarget(target) {
@@ -536,7 +581,11 @@ function typingTarget(target) {
 }
 function onGlobalKey(event) {
   if (document.querySelector("dialog[open]")) return;
-  if (composerOpen()) return;
+  if (composerOpen()) {
+    // Focus can fall back to <body> after the drawer re-renders; Esc should still close it.
+    if (event.key === "Escape" && !$("composer").contains(event.target)) { event.preventDefault(); closeComposer(); }
+    return;
+  }
   const mod = event.ctrlKey || event.metaKey;
   const key = event.key.length === 1 ? event.key.toLowerCase() : event.key;
   const typing = typingTarget(event.target);
@@ -550,6 +599,9 @@ function onGlobalKey(event) {
     if (key === "e") { event.preventDefault(); return exporting() ? null : openExport(); }
     if (key === "f") { event.preventDefault(); $("findInput").focus(); $("findInput").select(); return; }
     if (key === "v" && event.shiftKey) { event.preventDefault(); return openComposer(); }
+    // Exam audio is mostly "line, cue, answer gap": one keystroke each.
+    if (key === "b" && event.shiftKey) { event.preventDefault(); return insertCue("beep"); }
+    if (key === "p" && event.shiftKey) { event.preventDefault(); return insertCue("silence"); }
     if (key === "a" && !typing) { event.preventDefault(); return selectAll(); }
   }
   if (event.key === "F1") { event.preventDefault(); return openHelp(); }
@@ -590,6 +642,13 @@ function renderHealth() {
   node.querySelector("span").textContent = current.text;
 }
 
+/** Dropped audio goes to "我的上传" and into the script at the current line. */
+async function importAudio(files) {
+  const items = await uploadFiles(files);
+  if (!items.length) return;
+  insertSegments(items.map((item) => mediaSegment(item, item.category)), { position: "after" });
+}
+
 // ---- boot ------------------------------------------------------------------------------------------------
 async function boot() {
   loadIcons();
@@ -608,6 +667,15 @@ async function boot() {
   renderAll();
   if (!project().segments.length) $("quickStart").focus();
   api.warm();
+  renderBed();
+  loadLibrary().then(() => {
+    // Cue lines found in pasted scripts ("[提示音]", "(music)") use library sounds.
+    setCueFactory({
+      beep: () => defaultCue(),
+      music: () => { const item = libraryItem("lib:piano-transition"); return item ? mediaSegment(item, "cue", { title: "音乐" }) : createMusic({ title: "音乐" }); },
+    });
+    if (player.scope === "project") player.setBed(bedConfig());
+  }).catch(() => {});
   api.voices().then((result) => {
     setVoices(result.voices || []);
     if (result.source !== "online" && result.warning) toast("暂时无法获取最新声音列表，已使用本机缓存", { detail: result.warning });

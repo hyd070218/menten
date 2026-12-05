@@ -24,6 +24,7 @@ export const state = {
     favorites: [], recents: [], voiceGroups: [], activeVoiceGroupId: "",
     theme: "light", editorFontSize: 17, scriptFont: "serif",
     exportDirectory: "", exportSubtitles: false, sidebarHidden: false, inspectorHidden: false, follow: true, speed: 1,
+    defaultCue: "lib:ding-dong-soft", favoriteMedia: [],
   },
   saveState: "saved",
 };
@@ -97,7 +98,8 @@ function makeTab(projectData, extra = {}) {
     dirty: Boolean(extra.dirty),
     fileName: extra.fileName || "",
     filePath: typeof extra.filePath === "string" ? extra.filePath : "",
-    draft: { text: "", mode: projectValue.settings.scriptMode, pace: "natural", position: "end", split: "paragraph", count: 6, choices: {}, ...(extra.draft || {}) },
+    // Drafts saved before 4.1 have no "cleanup" flag; let them use automatic recognition.
+    draft: { text: "", mode: "auto", pace: "natural", position: "end", split: "paragraph", count: 6, choices: {}, cleanup: true, repeat: true, include: [], overrides: {}, renames: {}, ...(extra.draft || {}), ...(extra.draft && !("cleanup" in extra.draft) ? { mode: "auto" } : {}) },
     history: null,
     ui: { current: null, selected: new Set(), anchor: null, find: "" },
   };
@@ -209,6 +211,8 @@ export async function loadWorkspace() {
     follow: prefs.follow !== false,
     speed: [0.75, 0.9, 1, 1.1, 1.25, 1.5].includes(Number(prefs.speed)) ? Number(prefs.speed) : 1,
     lastAccent: prefs.lastAccent === "gb" ? "gb" : "us",
+    defaultCue: typeof prefs.defaultCue === "string" && prefs.defaultCue ? prefs.defaultCue : "lib:ding-dong-soft",
+    favoriteMedia: Array.isArray(prefs.favoriteMedia) ? prefs.favoriteMedia.filter((id) => typeof id === "string").slice(0, 100) : [],
   });
   for (const entry of Array.isArray(saved.tabs) ? saved.tabs.slice(0, 30) : []) {
     try {

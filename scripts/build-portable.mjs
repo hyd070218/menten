@@ -39,6 +39,8 @@ fs.copyFileSync(path.join(root, "src", "windows", "offline-worker.mjs"), path.jo
 const enginePackage = "@echogarden/espeak-ng-emscripten";
 fs.cpSync(path.join(root, "node_modules", enginePackage), path.join(appDir, "node_modules", enginePackage), { recursive: true });
 fs.cpSync(webDir, path.join(appDir, "web"), { recursive: true });
+// Built-in cues and music (CC0 / public domain, see library/CREDITS.md).
+fs.cpSync(path.join(root, "assets", "library"), path.join(appDir, "library"), { recursive: true });
 fs.copyFileSync(path.join(root, "assets", "icons", "app.ico"), path.join(appDir, "app.ico"));
 fs.writeFileSync(path.join(appDir, "package.json"), JSON.stringify({ name: "microsoft-voice-studio-portable-core", version, private: true }, null, 2));
 
@@ -72,9 +74,10 @@ const usage = [
   "3. runtime 与 resources 文件夹必须和 EXE 放在一起，不要单独移动 EXE。",
   "",
   "【快速上手】",
-  "1. Ctrl+Shift+V 粘贴整段听力原文（W:/M:/人名: 等标签会自动识别角色），先「试听草稿」，再「加入稿件」。",
+  "1. Ctrl+Shift+V 粘贴整段听力原文或朗读稿，也可以把 Word / TXT 直接拖进窗口。格式不规范也没关系：说话人、题号、选项、答案和译文会自动识别，先核对、试听，再「加入稿件」。",
   "2. 在顶部角色卡上为每个角色选一次声音；F5 从头试听整稿，Ctrl+Enter 试听当前句。",
   "3. Ctrl+E 导出 MP3 或 WAV，可同时生成 SRT/LRC 字幕。按 F1 查看全部快捷键。",
+  "4. 左侧「提示音库」「音乐库」自带 36 个可免费商用的提示音与配乐，也可以上传自己的；工具栏「背景音乐」可为整稿垫乐，说话时自动压低。",
   "",
   "【从 3.x 升级】",
   "关闭旧版后，把旧版的整个 UserData 文件夹复制到本 EXE 旁边即可；旧 .mvsproj 工程可用 Ctrl+O 直接打开。",
@@ -96,13 +99,15 @@ fs.writeFileSync(path.join(portableDir, "绿色版使用说明.txt"), "\ufeff" +
 
 const releaseNotes = `声序 v${version} 更新说明
 
-· 全新界面：稿件即编辑器，一句一行；角色卡集中管理声音；浅色 / 深色主题。
-· 粘贴整稿：自动识别听力对话或朗读稿，实时预览分句与角色，可选自然对话、紧凑、每句留白 3 秒、逐句跟读两遍。
-· 写稿快捷键：Enter 自动换下一位说话人，Tab 切换角色，行首输入 W:/M:/人名: 自动识别。
-· 试听更快：流式播放、预取后续句子、无缝衔接；试听过的句子在导出时直接复用。
-· 在线语音 403 时自动改用兼容客户端重试同一声音；仍失败可一键改用离线校听。
-· 导出 MP3 / WAV，可同时生成 SRT 与 LRC 字幕；工程另存使用 Windows 原生保存对话框。
-· 兼容 3.x 的 UserData 工作区与 .mvsproj 工程。
+· 智能识别整稿：格式不规范也能认出说话人——W:/M:、Tom—、[A]、(M)、Speaker 1:、Q/A、加粗标签、Word 表格或 Tab 分列、一行多人、剧本式人名都支持；没有标签的对话按“Hello, Mike.”这类称呼判断男女。
+· 自动整理：题号、选项、印刷的题目、答案解析、译文、页码会自动略过，可逐条查看和恢复；说话人可改名、合并、逐句更正；“读两遍”的说明会自动处理。
+· 英文稿里的中文说明（如高考听力的中文指令）自动交给普通话声音朗读；文档标题会自动作为稿件名。
+· 编辑器里直接粘贴大段文字也会智能识别，并可一键转到「粘贴整稿」核对。
+· 内置素材库：36 个提示音与配乐（考试广播、题间提示、铃声转场、片头片尾、背景配乐、古典钢琴），全部为 CC0 或公有领域，可放心使用；与「我的上传」分开管理，可收藏、设为默认提示音、键盘试听。
+· 背景音乐：为整稿垫乐，有人说话时自动压低、停顿时恢复，试听与导出效果一致。
+· 声音列表：美式英语、英式英语、普通话优先排在最前，其余语言全部保留；中文稿件打开时普通话声音自动排在前面。
+· 拖放：把 Word / TXT 拖进窗口直接打开整稿，把音频拖进来直接上传并插入。
+· 兼容 4.0 与 3.x 的工作区和 .mvsproj 工程。
 `;
 fs.writeFileSync(path.join(releaseDir, `MicrosoftVoiceStudio-v${version}-更新说明.txt`), "\ufeff" + releaseNotes.replace(/\n/g, "\r\n"), "utf8");
 

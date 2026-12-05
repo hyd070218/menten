@@ -31,7 +31,7 @@
       <button class="side-link" id="openDisplay"><span data-icon="sun"></span>显示</button>
       <button class="side-link" id="openHelp"><span data-icon="help"></span>快捷键与帮助</button>
       <div class="engine-health" id="engineHealth"><i></i><span>正在连接</span></div>
-      <div class="version" id="versionLabel">v4.0.0</div>
+      <div class="version" id="versionLabel">v4.1.0</div>
     </div>
   </aside>
 
@@ -73,11 +73,12 @@
               <button data-mode="reading" aria-pressed="false" title="按段落朗读，回车新段仍由同一人朗读">文章朗读</button>
             </div>
             <span class="toolbar-gap"></span>
-            <button class="btn ghost" id="openComposer" title="粘贴或导入整篇稿件，先试听再加入"><span data-icon="paste"></span>粘贴整稿</button>
-            <button class="btn ghost" id="importDocument" title="导入 DOC / DOCX / TXT"><span data-icon="import"></span>导入文档</button>
+            <button class="btn ghost" id="openComposer" title="粘贴整稿（Ctrl+Shift+V）：粘贴或导入整篇稿件，先核对试听再加入" aria-label="粘贴整稿"><span data-icon="paste"></span><span class="tb-label">粘贴整稿</span></button>
+            <button class="btn ghost" id="importDocument" title="导入文档：DOC / DOCX / TXT，也可以直接拖进窗口" aria-label="导入文档"><span data-icon="import"></span><span class="tb-label">导入文档</span></button>
             <div class="menu-wrap">
-              <button class="btn ghost" id="insertMenuBtn" aria-haspopup="menu"><span data-icon="plus"></span>插入<span data-icon="chevron"></span></button>
+              <button class="btn ghost" id="insertMenuBtn" aria-haspopup="menu" aria-label="插入" title="插入台词、停顿、提示音或音乐"><span data-icon="plus"></span><span class="tb-label">插入</span><span data-icon="chevron"></span></button>
             </div>
+            <button class="btn ghost bed-btn" id="bedBtn" aria-haspopup="menu" title="背景音乐：循环铺满整稿，有人说话时自动压低"><span data-icon="waves"></span><span class="bed-label" id="bedLabel">背景音乐</span></button>
             <label class="find" title="查找（Ctrl+F）"><span data-icon="search"></span><input id="findInput" type="search" placeholder="查找" aria-label="查找台词"></label>
             <button class="icon-btn ghost" id="undoBtn" title="撤销（Ctrl+Z）" aria-label="撤销" data-icon="undo"></button>
             <button class="icon-btn ghost" id="redoBtn" title="重做（Ctrl+Y）" aria-label="重做" data-icon="redo"></button>
@@ -147,25 +148,30 @@
 <div class="drawer-scrim" id="drawerScrim" hidden></div>
 <aside class="drawer" id="composer" aria-label="粘贴整稿" hidden>
   <header class="drawer-head">
-    <div><h2>粘贴整稿</h2><p>先看分句和配音，试听没问题再加入稿件。</p></div>
+    <div><h2>粘贴整稿</h2><p>自动识别说话人、题号、选项与说明；不标准的格式也能整理好。先核对、试听，再加入稿件。</p></div>
     <button class="icon-btn ghost" id="closeComposer" aria-label="关闭" data-icon="close"></button>
   </header>
   <div class="drawer-body">
     <div class="composer-row">
       <div class="segmented" role="group" aria-label="稿件类型" id="draftMode">
-        <button data-draft-mode="dialogue" aria-pressed="true">听力对话</button>
+        <button data-draft-mode="auto" aria-pressed="true" title="根据内容自动判断是对话还是朗读稿"><span data-icon="wand"></span>自动识别</button>
+        <button data-draft-mode="dialogue" aria-pressed="false">听力对话</button>
         <button data-draft-mode="reading" aria-pressed="false">文章朗读</button>
       </div>
       <select id="draftSplit" aria-label="朗读分段方式" title="文章朗读的分段方式">
-        <option value="paragraph">按空行分段</option><option value="line">每行一段</option><option value="sentence">每句一段</option><option value="count">平均分成 N 段</option>
+        <option value="paragraph">自动分段</option><option value="blank">按空行分段</option><option value="line">每行一段</option><option value="sentence">每句一段</option><option value="count">平均分成 N 段</option>
       </select>
       <input id="draftCount" type="number" min="1" max="200" value="6" aria-label="段数" hidden>
       <span class="toolbar-gap"></span>
-      <button class="btn small ghost" id="draftLoadDoc"><span data-icon="import"></span>从文档载入</button>
+      <button class="btn small ghost" id="draftLoadDoc" title="DOC / DOCX / TXT / MD，也可以把文件直接拖进来"><span data-icon="import"></span>从文档载入</button>
       <button class="btn small ghost" id="draftClear">清空</button>
     </div>
-    <textarea id="draftText" class="draft-text" spellcheck="false" placeholder="粘贴听力原文或朗读稿……"></textarea>
-    <div class="draft-summary" id="draftSummary"></div>
+    <div class="draft-input" id="draftInput">
+      <textarea id="draftText" class="draft-text" spellcheck="false" placeholder="粘贴听力原文或朗读稿，或把 Word / TXT 文件拖到这里。&#10;&#10;支持 W: / M: / Woman: / 男: / 甲: / Tom — / [A] / 剧本式人名等各种写法；&#10;题号、选项、答案解析、中文译文、页码会自动略过，可在下方恢复。"></textarea>
+      <div class="drop-hint" aria-hidden="true"><span data-icon="import"></span>松开即可载入文档</div>
+    </div>
+    <div class="draft-recognition" id="draftRecognition" hidden></div>
+    <div class="draft-skipped" id="draftSkipped" hidden></div>
     <div class="draft-cast" id="draftCast"></div>
     <ol class="draft-lines" id="draftLines"></ol>
   </div>
@@ -202,11 +208,25 @@
   </div>
 </dialog>
 
-<dialog id="mediaDialog" class="dialog">
+<dialog id="mediaDialog" class="dialog wide media-dialog">
   <div class="dialog-card">
-    <header class="dialog-head"><div><h2 id="mediaTitle">素材库</h2><p>保存在便携目录 UserData 中，可在任意稿件里重复使用。</p></div><button class="icon-btn ghost" data-close aria-label="关闭" data-icon="close"></button></header>
-    <div class="media-toolbar"><button class="btn primary small" id="mediaUpload"><span data-icon="upload"></span>上传音频</button><span class="muted" id="mediaCount"></span></div>
-    <div class="media-list" id="mediaList"></div>
+    <header class="dialog-head"><div><h2 id="mediaTitle">素材库</h2><p id="mediaSubtitle">内置提示音与音乐可直接使用；上传的文件保存在便携目录 UserData 中。</p></div><button class="icon-btn ghost" data-close aria-label="关闭" data-icon="close"></button></header>
+    <div class="media-toolbar">
+      <div class="segmented" role="tablist" aria-label="素材类型" id="mediaKind">
+        <button data-kind="cue" aria-pressed="true"><span data-icon="bell"></span>提示音</button>
+        <button data-kind="music" aria-pressed="false"><span data-icon="music"></span>音乐</button>
+      </div>
+      <div class="segmented small" role="tablist" aria-label="素材来源" id="mediaSource">
+        <button data-source="builtin" aria-pressed="true">内置素材</button>
+        <button data-source="mine" aria-pressed="false">我的上传<span class="count" id="mineCount"></span></button>
+      </div>
+      <label class="find"><span data-icon="search"></span><input id="mediaSearch" type="search" placeholder="搜索名称或用途" aria-label="搜索素材"></label>
+      <span class="toolbar-gap"></span>
+      <button class="btn small" id="mediaUpload"><span data-icon="upload"></span>上传音频</button>
+    </div>
+    <div class="media-groups" id="mediaGroups" role="tablist" aria-label="分类"></div>
+    <div class="media-list" id="mediaList" role="list"></div>
+    <footer class="media-foot"><span id="mediaCount"></span><span class="toolbar-gap"></span><span class="muted">内置素材均为 CC0 或公有领域，可自由用于课件与考试；逐条来源见 library/CREDITS.md</span></footer>
   </div>
 </dialog>
 
@@ -274,7 +294,7 @@
 <div class="toasts" id="toasts" aria-live="polite"></div>
 <input id="projectFileInput" type="file" accept=".mvsproj,.json,application/json" multiple hidden>
 <input id="documentFileInput" type="file" accept=".txt,.doc,.docx,.md,text/plain,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document" hidden>
-<input id="mediaFileInput" type="file" accept="audio/*,.mp3,.wav,.m4a,.aac,.ogg,.flac,.wma" hidden>
+<input id="mediaFileInput" type="file" accept="audio/*,.mp3,.wav,.m4a,.aac,.ogg,.flac,.wma,.opus" multiple hidden>
 <audio id="clipAudio" preload="auto"></audio>
 <script src="app.js"></script>
 </body>

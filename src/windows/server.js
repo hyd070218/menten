@@ -9,7 +9,7 @@ import WordExtractor from "word-extractor";
 import { createSpeechService, SAMPLE_RATE, SpeechError, writeAtomic } from "./speech.js";
 import { createRenderer, runFfmpeg } from "./export.js";
 
-export const VERSION = "4.0.0";
+export const VERSION = "4.1.0";
 const APP_ROOT = path.resolve(process.env.MVS_APP_ROOT || process.cwd());
 const DATA_ROOT = path.resolve(process.env.MVS_DATA_ROOT || path.join(process.env.LOCALAPPDATA || os.tmpdir(), "MicrosoftVoiceStudio"));
 const MEDIA_ROOT = path.join(DATA_ROOT, "media");
@@ -55,7 +55,44 @@ function mediaExtension(filename, mime = "") {
   return { "audio/mpeg": ".mp3", "audio/wav": ".wav", "audio/x-wav": ".wav", "audio/mp4": ".m4a", "audio/aac": ".aac", "audio/ogg": ".ogg", "audio/flac": ".flac", "audio/webm": ".webm" }[mime] || ".bin";
 }
 const mediaMetaPath = (id) => path.join(MEDIA_ROOT, `${id}.json`);
+
+// Built-in library: curated CC0 / public-domain cues and music shipped next to the app (library/manifest.json).
+// Ids look like "lib:ding-dong" so they can never collide with uploaded files (24 hex characters).
+const LIBRARY_ROOT = [process.env.MVS_LIBRARY_ROOT, path.join(APP_ROOT, "library"), path.join(APP_ROOT, "..", "assets", "library")]
+  .filter(Boolean).map((dir) => path.resolve(dir)).find((dir) => fs.existsSync(path.join(dir, "manifest.json"))) || "";
+let libraryCache = null;
+function library() {
+  if (libraryCache) return libraryCache;
+  libraryCache = new Map();
+  if (!LIBRARY_ROOT) return libraryCache;
+  try {
+    const manifest = JSON.parse(fs.readFileSync(path.join(LIBRARY_ROOT, "manifest.json"), "utf8"));
+    for (const item of manifest.items || []) {
+      const file = path.resolve(LIBRARY_ROOT, String(item.file || ""));
+      if (!/^lib:[a-z0-9-]{1,60}$/.test(item.id) || !file.startsWith(LIBRARY_ROOT + path.sep) || !fs.existsSync(file)) continue;
+      const extension = path.extname(file).toLowerCase();
+      libraryCache.set(item.id, {
+        id: item.id, builtin: true, filename: item.title, title: item.title, group: item.group || "", hint: item.hint || "",
+        category: item.category === "cue" ? "cue" : "music", duration: Number(item.duration) || 0, loudness: Number(item.loudness) || null, extension,
+        mime: extension === ".mp3" ? "audio/mpeg" : extension === ".ogg" ? "audio/ogg" : "audio/wav", size: fs.statSync(file).size,
+        credit: { source: item.source || "", author: item.author || "", license: item.license || "", url: item.url || "", originalTitle: item.originalTitle || "" },
+        file,
+      });
+    }
+  } catch (error) { log(`LIBRARY_LOAD_FAILED ${error.message}`); }
+  return libraryCache;
+}
+const publicLibraryItem = ({ file, ...item }) => item;
+function listLibrary(category = "all") {
+  return [...library().values()].filter((item) => category === "all" || item.category === category).map(publicLibraryItem);
+}
+
 function readMediaMeta(id) {
+  if (String(id).startsWith("lib:")) {
+    const item = library().get(id);
+    if (!item) throw Object.assign(new Error("内置素材不存在，可能是旧版本的素材编号"), { status: 404 });
+    return item;
+  }
   if (!/^[a-f0-9]{24}$/.test(id)) throw Object.assign(new Error("音频素材编号无效"), { status: 400 });
   const metaFile = mediaMetaPath(id);
   if (!fs.existsSync(metaFile)) throw Object.assign(new Error("音频素材不存在，可能已被清理"), { status: 404 });
@@ -76,15 +113,18 @@ function listMedia(category = "all") {
   }
   return entries.sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)));
 }
-function probeDuration(file) {
+// Duration plus integrated loudness (first 5 minutes), so uploads can be levelled as background music.
+function probeAudio(file) {
   return new Promise((resolve) => {
-    const child = spawn(FFMPEG, ["-hide_banner", "-nostdin", "-i", file], { windowsHide: true });
-    let text = "";
-    child.stderr.on("data", (chunk) => { text += chunk.toString(); });
-    child.on("error", () => resolve(0));
+    const child = spawn(FFMPEG, ["-hide_banner", "-nostdin", "-nostats", "-i", file, "-t", "300", "-vn", "-af", "ebur128", "-f", "null", "-"], { windowsHide: true });
+    let head = "", tail = "";
+    child.stderr.on("data", (chunk) => { const text = chunk.toString(); if (head.length < 8000) head += text; tail = (tail + text).slice(-3000); });
+    child.on("error", () => resolve({ duration: 0, loudness: null }));
     child.on("close", () => {
-      const match = /Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)/.exec(text);
-      resolve(match ? Number(match[1]) * 3600 + Number(match[2]) * 60 + Number(match[3]) : 0);
+      const match = /Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)/.exec(head);
+      const loud = /I:\s+(-?[\d.]+) LUFS/.exec(tail.slice(tail.lastIndexOf("Summary")));
+      const loudness = loud ? Number(loud[1]) : null;
+      resolve({ duration: match ? Number(match[1]) * 3600 + Number(match[2]) * 60 + Number(match[3]) : 0, loudness: Number.isFinite(loudness) && loudness < 0 && loudness > -70 ? loudness : null });
     });
   });
 }
@@ -104,8 +144,8 @@ async function handleMediaUpload(request, response, category = "music") {
   }).catch((error) => { fs.rmSync(temporary, { force: true }); throw error; });
   if (size < 16) { fs.rmSync(temporary, { force: true }); throw new Error("音频文件为空或无效"); }
   fs.renameSync(temporary, target);
-  const duration = await probeDuration(target);
-  const meta = { id, filename: original, mime, size, extension, duration, category: category === "cue" ? "cue" : "music", createdAt: new Date().toISOString() };
+  const { duration, loudness } = await probeAudio(target);
+  const meta = { id, filename: original, mime, size, extension, duration, loudness, category: category === "cue" ? "cue" : "music", createdAt: new Date().toISOString() };
   fs.writeFileSync(mediaMetaPath(id), JSON.stringify(meta, null, 2));
   sendJson(response, 201, meta);
 }
@@ -160,7 +200,7 @@ async function renderMedia(descriptor, signal) {
 }
 
 const speech = createSpeechService({ dataRoot: DATA_ROOT, appRoot: APP_ROOT, log, azure, proxy: edgeProxy(), pythonPath: pythonPath(), ffmpeg: FFMPEG });
-const renderer = createRenderer({ speech, dataRoot: DATA_ROOT, ffmpeg: FFMPEG, renderMedia, log });
+const renderer = createRenderer({ speech, dataRoot: DATA_ROOT, ffmpeg: FFMPEG, renderMedia, mediaFile: (id) => readMediaMeta(String(id || "")).file, log });
 
 // ---- documents --------------------------------------------------------------------
 async function readBuffer(request, limit) {
@@ -369,10 +409,15 @@ async function handleApi(request, response, url) {
     return sendJson(response, 200, { saved: true });
   }
   if (route === "POST /api/documents/extract") return sendJson(response, 200, await extractDocument(request));
-  if (route === "GET /api/media") return sendJson(response, 200, { items: listMedia(url.searchParams.get("category") || "all") });
+  if (route === "GET /api/media") { const category = url.searchParams.get("category") || "all"; return sendJson(response, 200, { items: listMedia(category), builtin: listLibrary(category) }); }
   if (route === "POST /api/media") return handleMediaUpload(request, response, url.searchParams.get("category") || "music");
-  const media = url.pathname.match(/^\/api\/media\/([a-f0-9]{24})$/);
-  if (media && request.method === "GET") { const meta = readMediaMeta(media[1]); return serveFile(request, response, meta.file, meta.mime || "application/octet-stream"); }
+  const mediaPath = url.pathname.startsWith("/api/media/") ? decodeURIComponent(url.pathname.slice(11)) : "";
+  const media = /^(lib:[a-z0-9-]{1,60}|[a-f0-9]{24})$/.test(mediaPath) ? [url.pathname, mediaPath] : null;
+  // The background-music preview plays the same gap-free loop the export mixes in.
+  const loopMatch = /^(lib:[a-z0-9-]{1,60}|[a-f0-9]{24})\/loop$/.exec(mediaPath);
+  if (loopMatch && request.method === "GET") { const meta = readMediaMeta(loopMatch[1]); return serveFile(request, response, await renderer.seamlessLoop(meta.file), "audio/wav"); }
+  if (media && request.method === "GET") { const meta = readMediaMeta(media[1]); return serveFile(request, response, meta.file, meta.mime || "application/octet-stream", meta.builtin ? { "Cache-Control": "max-age=86400" } : {}); }
+  if (media && request.method === "DELETE" && media[1].startsWith("lib:")) return sendError(response, new Error("内置素材不能删除"), 400);
   if (media && request.method === "DELETE") { const meta = readMediaMeta(media[1]); fs.rmSync(meta.file, { force: true }); fs.rmSync(mediaMetaPath(media[1]), { force: true }); return sendJson(response, 200, { deleted: true }); }
 
   if (route === "POST /api/clip") return sendJson(response, 200, await startClip(await readJson(request)));

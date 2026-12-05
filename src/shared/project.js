@@ -16,7 +16,38 @@ export const DEFAULT_SETTINGS = Object.freeze({
   sampleRate: 0,
   scriptMode: "dialogue",
   accent: "us",
+  backgroundMusic: null,
 });
+
+/** Background music bed mixed under the whole programme (mainly for reading scripts). */
+export const BED_LEVELS = Object.freeze({ low: { label: "轻", lufs: -38 }, medium: { label: "适中", lufs: -33 }, high: { label: "明显", lufs: -28 } });
+export const BED_DUCK_DB = 6;
+export const BED_RAMP = Object.freeze({ down: 0.3, up: 0.6, bridge: 1.2 });
+/** Speech regions the bed ducks under: lines closer than `bridge` seconds are merged so the music does not pump. */
+export function duckRegions(timeline, bridge = BED_RAMP.bridge) {
+  const regions = [];
+  for (const cue of [...timeline].sort((a, b) => a.start - b.start)) {
+    const last = regions.at(-1);
+    if (last && cue.start - last.end < bridge) last.end = Math.max(last.end, cue.end);
+    else regions.push({ start: cue.start, end: cue.end });
+  }
+  return regions;
+}
+export function normalizeBed(bed) {
+  if (!bed || typeof bed !== "object" || !String(bed.mediaId || "").trim()) return null;
+  return {
+    mediaId: String(bed.mediaId).trim().slice(0, 64),
+    title: String(bed.title || "背景音乐").slice(0, 80),
+    level: Object.hasOwn(BED_LEVELS, bed.level) ? bed.level : "medium",
+    duck: bed.duck !== false,
+    loudness: Number.isFinite(Number(bed.loudness)) && Number(bed.loudness) < 0 ? Number(bed.loudness) : null,
+  };
+}
+/** Gain (dB) that puts a bed of the given integrated loudness at the chosen level. Unknown files are treated as loud masters. */
+export function bedGainDb(bed, measured = bed?.loudness) {
+  const loudness = Number.isFinite(Number(measured)) && Number(measured) < 0 ? Number(measured) : -14;
+  return Math.max(-50, Math.min(12, (BED_LEVELS[bed?.level] || BED_LEVELS.medium).lufs - loudness));
+}
 
 export function createSpeech(overrides = {}) {
   return {
@@ -75,6 +106,7 @@ export function migrateProject(input) {
   settings.synthesisConcurrency = Math.max(1, Math.min(6, Number(settings.synthesisConcurrency) || 4));
   settings.scriptMode = settings.scriptMode === "reading" ? "reading" : "dialogue";
   settings.accent = settings.accent === "gb" ? "gb" : "us";
+  settings.backgroundMusic = normalizeBed(settings.backgroundMusic);
   settings.sampleRate = Number(settings.sampleRate) === 48000 || (!Number(settings.sampleRate) && settings.speechQuality === "master") ? 48000 : 0;
   const segments = Array.isArray(input.segments) ? input.segments.map((segment) => {
     const type = ["speech", "silence", "beep", "music"].includes(segment.type) ? segment.type : "speech";
@@ -237,7 +269,8 @@ export function formatDuration(seconds) {
   return h ? `${h}:${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}` : `${m}:${String(s).padStart(2, "0")}`;
 }
 
-export function buildExamPreset(type = "cet4", sections = 3, repeat = 2, includeBeep = true) {
+/** Exam skeleton. `cues` may supply library chimes: { start(), section(index), end() } → segment. */
+export function buildExamPreset(type = "cet4", sections = 3, repeat = 2, includeBeep = true, cues = {}) {
   const introByType = {
     cet4: "College English Test, Band Four. Listening Comprehension.",
     cet6: "College English Test, Band Six. Listening Comprehension.",
@@ -247,14 +280,16 @@ export function buildExamPreset(type = "cet4", sections = 3, repeat = 2, include
   const output = [
     createSpeech({ title: "考试开场", text: introByType[type] || introByType.custom, pauseAfter: 1200 }),
     createSpeech({ title: "试音说明", text: "Please listen carefully and answer the questions according to what you hear.", pauseAfter: 1200 }),
-    createBeep({ title: "开始提示音", pattern: "attention", duration: 700, frequency: 700, gain: -12 }),
+    cues.start?.() || createBeep({ title: "开始提示音", pattern: "attention", duration: 700, frequency: 700, gain: -12 }),
   ];
   for (let index = 1; index <= sections; index += 1) {
     output.push(createSpeech({ title: `第 ${index} 题组提示`, text: `Section ${index}. Questions for this section are based on the passage you are about to hear.`, pauseAfter: 900 }));
-    if (includeBeep) output.push(createBeep({ title: `第 ${index} 题组提示音`, pattern: "double", duration: 620, frequency: 950, gain: -14 }));
+    if (includeBeep) output.push(cues.section?.(index) || createBeep({ title: `第 ${index} 题组提示音`, pattern: "double", duration: 620, frequency: 950, gain: -14 }));
     output.push(createSpeech({ title: `第 ${index} 题组正文`, text: `[Paste the listening text for section ${index} here.]`, repeat, pauseAfter: 1600 }));
   }
-  output.push(createSpeech({ title: "考试结束", text: "This is the end of the listening test.", pauseAfter: 500 }));
+  output.push(createSpeech({ title: "考试结束", text: "This is the end of the listening test.", pauseAfter: 800 }));
+  const end = cues.end?.();
+  if (end) output.push(end);
   return output;
 }
 

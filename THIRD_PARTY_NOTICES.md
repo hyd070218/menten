@@ -28,6 +28,17 @@ This distribution contains or uses the following components. Copyright remains w
 | pngjs | 7.0.0 | MIT | PNG processing |
 | Go toolchain | Build environment | BSD-3-Clause | Windows launcher compilation |
 
+## Built-in sound library
+
+The built-in cue and music library (`library/` in the portable build, `assets/library/` in the source) contains 36 short sounds and music beds. Every item is either released under CC0 1.0 or is a public-domain recording:
+
+- Freesound (CC0 1.0): MatthewWong, nigelcoop, nachosose, plasterbrain, 5ro4, Khrinx, domrodrig, AlaskaRobotics, BOSS MUSIC, NenadSimic, Thejack288, Bertsz, ehohnke, LuizMouraBr and one sound from a deleted account.
+- OpenGameArt (CC0 1.0): cynicmusic, omfgdude, TAD, extenz.
+- Wikimedia Commons: Kimiko Ishizaka – Goldberg Variations Aria and Well-Tempered Clavier Prelude in C (CC0 1.0); PLATO GSW – Minuet in G, BWV Anh. 114 (CC0 1.0); Clair de Lune, Musopen – Morning (Grieg) and Robin Alciatore – Gymnopédie No. 1 (public domain).
+- Chimes marked 声序原创合成 were synthesised for this project (`scripts/library/synth-chimes.py`) and are released under CC0 1.0.
+
+The per-file list with source links is in `library/CREDITS.md` (`assets/library/CREDITS.md`).
+
 ## Source and copyleft notes
 
 - The application source archive includes the online speech engine, the offline worker and all build scripts. Version 4.0.0 replaces the earlier modified edge-tts-universal core (and its axios, cross-fetch, isomorphic-ws, uuid and xml-escape dependencies) with a smaller engine written for this project.
