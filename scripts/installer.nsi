@@ -29,10 +29,17 @@ VIAddVersionKey /LANG=2052 "LegalCopyright" "AGPL-3.0"
 
 !include "MUI2.nsh"
 !include "FileFunc.nsh"
+!include "nsDialogs.nsh"
+!include "LogicLib.nsh"
+
+Var DesktopCheck
+Var StartMenuCheck
+Var WantDesktop
+Var WantStartMenu
 !define MUI_ICON "${ROOT}\assets\icons\app.ico"
 !define MUI_UNICON "${ROOT}\assets\icons\app.ico"
 !define MUI_ABORTWARNING
-!define MUI_WELCOMEPAGE_TEXT "将安装 ${FULLNAME} ${VERSION}。$\r$\n$\r$\n用微软自然声音为英语听力对话和朗读稿配音，导出 MP3 / WAV。$\r$\n$\r$\n默认安装到当前用户目录，不需要管理员权限。如果已安装旧版本，请先关闭正在运行的声序，再继续；稿件与设置（UserData）会保留。"
+!define MUI_WELCOMEPAGE_TEXT "将安装 ${FULLNAME} ${VERSION}。$\r$\n$\r$\n用微软自然声音为英语听力对话和朗读稿配音，导出 MP3 / WAV。$\r$\n$\r$\n接下来可以自己选择安装位置，以及是否在桌面和开始菜单创建快捷方式。不需要管理员权限。$\r$\n$\r$\n如果已安装旧版本，请先关闭正在运行的声序，再继续；稿件与设置（UserData）会保留。"
 !define MUI_FINISHPAGE_RUN "$INSTDIR\${EXENAME}"
 !define MUI_FINISHPAGE_RUN_TEXT "立即启动声序"
 !define MUI_FINISHPAGE_SHOWREADME "$INSTDIR\README.md"
@@ -41,16 +48,22 @@ VIAddVersionKey /LANG=2052 "LegalCopyright" "AGPL-3.0"
 
 !insertmacro MUI_PAGE_WELCOME
 !insertmacro MUI_PAGE_LICENSE "${ROOT}\LICENSE"
+; 1. 选择安装位置（可以改到任意有写入权限的文件夹，例如 D:\声序）
+!define MUI_PAGE_HEADER_TEXT "选择安装位置"
+!define MUI_PAGE_HEADER_SUBTEXT "选择要把声序安装到哪个文件夹。"
+!define MUI_DIRECTORYPAGE_TEXT_TOP "安装程序会把声序安装到下面的文件夹。要装到其他磁盘或文件夹（例如 D:\声序），请点“浏览”选择，或直接修改路径。$\r$\n$\r$\n稿件和设置保存在安装文件夹里的 UserData 中，所以请选择有写入权限的位置（不建议选 C:\Program Files）。"
+!define MUI_DIRECTORYPAGE_TEXT_DESTINATION "安装文件夹"
+!define MUI_PAGE_CUSTOMFUNCTION_LEAVE CheckInstallDir
 !insertmacro MUI_PAGE_DIRECTORY
-!insertmacro MUI_PAGE_COMPONENTS
+; 2. 附加选项：是否创建桌面 / 开始菜单快捷方式
+Page custom OptionsPage OptionsPageLeave
 !insertmacro MUI_PAGE_INSTFILES
 !insertmacro MUI_PAGE_FINISH
 !insertmacro MUI_UNPAGE_CONFIRM
 !insertmacro MUI_UNPAGE_INSTFILES
 !insertmacro MUI_LANGUAGE "SimpChinese"
 
-Section "!声序（必需）" SecMain
-  SectionIn RO
+Section "声序" SecMain
   SetOutPath "$INSTDIR"
   ; 程序正在运行时 EXE 无法覆盖：先试着删掉它，失败就提示关闭后重试。
   retry:
@@ -66,9 +79,17 @@ Section "!声序（必需）" SecMain
   File /r "${SRC}\*.*"
   WriteUninstaller "$INSTDIR\Uninstall.exe"
 
-  CreateDirectory "$SMPROGRAMS\${APPNAME}"
-  CreateShortcut "$SMPROGRAMS\${APPNAME}\${APPNAME}.lnk" "$INSTDIR\${EXENAME}" "" "$INSTDIR\${EXENAME}" 0
-  CreateShortcut "$SMPROGRAMS\${APPNAME}\卸载声序.lnk" "$INSTDIR\Uninstall.exe"
+  ; 快捷方式按用户在“附加选项”页的选择创建；重新安装时先清掉旧的，取消勾选就不会留下。
+  Delete "$DESKTOP\${APPNAME}.lnk"
+  RMDir /r "$SMPROGRAMS\${APPNAME}"
+  ${If} $WantStartMenu == ${BST_CHECKED}
+    CreateDirectory "$SMPROGRAMS\${APPNAME}"
+    CreateShortcut "$SMPROGRAMS\${APPNAME}\${APPNAME}.lnk" "$INSTDIR\${EXENAME}" "" "$INSTDIR\${EXENAME}" 0
+    CreateShortcut "$SMPROGRAMS\${APPNAME}\卸载声序.lnk" "$INSTDIR\Uninstall.exe"
+  ${EndIf}
+  ${If} $WantDesktop == ${BST_CHECKED}
+    CreateShortcut "$DESKTOP\${APPNAME}.lnk" "$INSTDIR\${EXENAME}" "" "$INSTDIR\${EXENAME}" 0
+  ${EndIf}
 
   WriteRegStr HKCU "${REGKEY}" "InstallDir" "$INSTDIR"
   WriteRegStr HKCU "${UNINSTKEY}" "DisplayName" "${FULLNAME}"
@@ -84,14 +105,70 @@ Section "!声序（必需）" SecMain
   WriteRegDWORD HKCU "${UNINSTKEY}" "EstimatedSize" $0
 SectionEnd
 
-Section "桌面快捷方式" SecDesktop
-  CreateShortcut "$DESKTOP\${APPNAME}.lnk" "$INSTDIR\${EXENAME}" "" "$INSTDIR\${EXENAME}" 0
-SectionEnd
+Function .onInit
+  StrCpy $WantDesktop ${BST_CHECKED}
+  StrCpy $WantStartMenu ${BST_CHECKED}
+  ; 命令行静默安装可用 /NODESKTOP 不建桌面快捷方式，例如：Setup.exe /S /NODESKTOP /D=D:\声序
+  ${GetParameters} $0
+  ClearErrors
+  ${GetOptions} $0 "/NODESKTOP" $1
+  ${IfNot} ${Errors}
+    StrCpy $WantDesktop ${BST_UNCHECKED}
+  ${EndIf}
+FunctionEnd
 
-!insertmacro MUI_FUNCTION_DESCRIPTION_BEGIN
-  !insertmacro MUI_DESCRIPTION_TEXT ${SecMain} "程序本体、内置语音引擎、离线朗读和提示音 / 配乐素材库。"
-  !insertmacro MUI_DESCRIPTION_TEXT ${SecDesktop} "在桌面创建“声序”快捷方式。"
-!insertmacro MUI_FUNCTION_DESCRIPTION_END
+; 离开“安装位置”页时检查这个文件夹能不能写入（Program Files 等受保护的位置不行），不行就提示换一个。
+Function CheckInstallDir
+  StrCpy $2 0
+  ${IfNot} ${FileExists} "$INSTDIR\*.*"
+    StrCpy $2 1
+  ${EndIf}
+  ClearErrors
+  CreateDirectory "$INSTDIR"
+  FileOpen $0 "$INSTDIR\.mvs-write-test" w
+  ${If} ${Errors}
+    MessageBox MB_OK|MB_ICONEXCLAMATION "无法写入这个文件夹：$\r$\n$INSTDIR$\r$\n$\r$\n声序会把稿件保存在安装文件夹里，请换一个有写入权限的位置，例如 D:\声序，或使用默认位置。"
+    ${If} $2 == 1
+      RMDir "$INSTDIR"
+    ${EndIf}
+    Abort
+  ${EndIf}
+  FileClose $0
+  Delete "$INSTDIR\.mvs-write-test"
+  ${If} $2 == 1
+    RMDir "$INSTDIR"
+  ${EndIf}
+FunctionEnd
+
+Function OptionsPage
+  !insertmacro MUI_HEADER_TEXT "附加选项" "选择是否创建快捷方式，然后点“安装”。"
+  nsDialogs::Create 1018
+  Pop $0
+  ${If} $0 == error
+    Abort
+  ${EndIf}
+  ${NSD_CreateLabel} 0 0 100% 12u "将安装到："
+  Pop $0
+  ${NSD_CreateText} 0 13u 100% 13u "$INSTDIR"
+  Pop $0
+  SendMessage $0 ${EM_SETREADONLY} 1 0
+  ${NSD_CreateLabel} 0 32u 100% 10u "（要换位置请点“上一步”。）"
+  Pop $0
+  ${NSD_CreateGroupBox} 0 50u 100% 52u "快捷方式"
+  Pop $0
+  ${NSD_CreateCheckbox} 10u 64u 90% 12u "在桌面创建“声序”快捷方式"
+  Pop $DesktopCheck
+  ${NSD_SetState} $DesktopCheck $WantDesktop
+  ${NSD_CreateCheckbox} 10u 82u 90% 12u "在开始菜单创建“声序”快捷方式"
+  Pop $StartMenuCheck
+  ${NSD_SetState} $StartMenuCheck $WantStartMenu
+  nsDialogs::Show
+FunctionEnd
+
+Function OptionsPageLeave
+  ${NSD_GetState} $DesktopCheck $WantDesktop
+  ${NSD_GetState} $StartMenuCheck $WantStartMenu
+FunctionEnd
 
 Section "Uninstall"
   ClearErrors
