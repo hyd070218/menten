@@ -31,7 +31,7 @@
       <button class="side-link" id="openDisplay"><span data-icon="sun"></span>显示</button>
       <button class="side-link" id="openHelp"><span data-icon="help"></span>快捷键与帮助</button>
       <div class="engine-health" id="engineHealth"><i></i><span>正在连接</span></div>
-      <div class="version" id="versionLabel">v4.3.0</div>
+      <div class="version" id="versionLabel">v4.4.0</div>
     </div>
   </aside>
 
@@ -49,6 +49,7 @@
         </div>
         <button class="btn" id="playAll" title="从头试听整稿（F5；Shift+F5 从当前行）"><span data-icon="play"></span>试听整稿</button>
         <button class="btn primary" id="exportBtn" title="导出音频（Ctrl+E）"><span data-icon="export"></span>导出</button>
+        <button class="icon-btn ghost show-inspector" id="expandInspector" title="显示 / 收起右侧属性栏（Ctrl+Alt+B）" aria-label="属性栏" aria-pressed="true" data-icon="panelRight"></button>
       </div>
     </header>
 
@@ -72,7 +73,7 @@
               <button data-mode="dialogue" aria-pressed="true" title="接下来写对话：回车或“添加”时说话人自动轮换。&#10;光标所在句是对话时这里自动选中；随时可以切换，已写的内容不变。"><span data-icon="chat"></span>听力对话</button>
               <button data-mode="reading" aria-pressed="false" title="接下来写朗读段落：回车或“添加”时由旁白接着读。&#10;光标所在句是朗读时这里自动选中；随时可以切换，已写的内容不变。"><span data-icon="book"></span>文章朗读</button>
             </div>
-            <span class="toolbar-gap"></span>
+            <span class="tb-sep" aria-hidden="true"></span>
             <button class="btn ghost" id="openComposer" title="粘贴整稿（Ctrl+Shift+V）：粘贴或导入整篇稿件，先核对试听再加入" aria-label="粘贴整稿"><span data-icon="paste"></span><span class="tb-label">粘贴整稿</span></button>
             <button class="btn ghost" id="importDocument" title="导入文档：DOC / DOCX / TXT，也可以直接拖进窗口" aria-label="导入文档"><span data-icon="import"></span><span class="tb-label">导入文档</span></button>
             <div class="menu-wrap">
@@ -80,12 +81,14 @@
             </div>
             <button class="btn ghost rate-btn" id="rateBtn" title="语速、音调、音量：整稿、某个角色或所选句子统一设置" aria-label="语速设置"><span data-icon="gauge"></span><span class="tb-label" id="rateLabel">语速</span></button>
             <button class="btn ghost bed-btn" id="bedBtn" aria-haspopup="menu" title="背景音乐：循环铺满整稿，有人说话时自动压低"><span data-icon="waves"></span><span class="bed-label" id="bedLabel">背景音乐</span></button>
-            <label class="find" title="查找（Ctrl+F）"><span data-icon="search"></span><input id="findInput" type="search" placeholder="查找" aria-label="查找台词"></label>
+            <span class="toolbar-gap"></span>
+            <label class="find" title="查找（Ctrl+F）；Ctrl+H 替换"><span data-icon="search"></span><input id="findInput" type="search" placeholder="查找" aria-label="查找台词"></label>
             <button class="icon-btn ghost" id="undoBtn" title="撤销（Ctrl+Z）" aria-label="撤销" data-icon="undo"></button>
             <button class="icon-btn ghost" id="redoBtn" title="重做（Ctrl+Y）" aria-label="重做" data-icon="redo"></button>
           </div>
 
 
+          <div class="find-bar" id="findBar" hidden><span data-icon="search"></span><span id="findBarText"></span><span class="toolbar-gap"></span><button class="btn small" id="openReplace" title="把找到的文字替换成别的（Ctrl+H）">替换…</button><button class="btn small ghost" id="findBarClear">清除查找</button></div>
           <div class="script" id="script" role="list" aria-label="稿件台词"></div>
 
           <div class="empty" id="emptyState" hidden>
@@ -125,6 +128,7 @@
         </div>
       </main>
 
+      <div class="inspector-resizer" id="inspectorResizer" role="separator" aria-orientation="vertical" aria-label="拖动调整属性栏宽度" title="拖动调整宽度，双击恢复默认" tabindex="0"></div>
       <aside class="inspector" id="inspector" aria-label="属性"></aside>
     </div>
 
@@ -285,6 +289,7 @@
       <label class="field">结尾静音 (秒)<input id="exportTrailing" type="number" min="0" max="30" step="0.1"></label>
       <label class="check span2"><input id="exportNormalize" type="checkbox">统一响度（-16 LUFS，适合播放器和广播）</label>
       <label class="check span2"><input id="exportSubtitles" type="checkbox">同时生成时间轴字幕（SRT 与 LRC）</label>
+      <label class="check span2"><input id="exportTranscript" type="checkbox">同时生成听力原文（TXT，对话标 W: / M:，可直接打印）</label>
     </div>
     <footer class="dialog-foot"><span class="muted" id="exportEngineNote"></span><span class="toolbar-gap"></span><button class="btn" value="cancel">取消</button><button class="btn primary" id="startExport" value="ok"><span data-icon="export"></span>开始导出</button></footer>
   </form>
@@ -303,7 +308,8 @@
     <div class="form-grid">
       <label class="field">主题<select id="themeSelect"><option value="light">浅色</option><option value="dark">深色</option><option value="system">跟随系统</option></select></label>
       <label class="field">台词字号<select id="fontSizeSelect"><option value="15">15 px</option><option value="16">16 px</option><option value="17">17 px</option><option value="18">18 px</option><option value="20">20 px</option><option value="22">22 px</option><option value="24">24 px</option></select></label>
-      <label class="field span2">台词风格<select id="fontFaceSelect"><option value="serif">衬线（适合英文原文）</option><option value="sans">无衬线</option></select></label>
+      <label class="field">台词风格<select id="fontFaceSelect"><option value="serif">衬线（适合英文原文）</option><option value="sans">无衬线</option></select></label>
+      <label class="field">稿件宽度<select id="editorWidthSelect"><option value="normal">适中</option><option value="wide">宽（默认）</option><option value="full">铺满窗口</option></select></label>
       <div class="field">英文字体<button class="font-field" id="latinFontBtn" type="button" title="从本机已安装的字体中选择"><span class="font-name">默认</span><span class="font-note"></span></button></div>
       <div class="field">中文字体<button class="font-field" id="cjkFontBtn" type="button" title="从本机已安装的字体中选择"><span class="font-name">默认</span><span class="font-note"></span></button></div>
       <div class="field span2">预览<div class="font-preview" id="fontPreview"><div>W: Excuse me, is this seat taken?</div><div>M: 没有人，请坐。No, please sit down.</div></div></div>

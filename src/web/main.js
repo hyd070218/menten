@@ -12,7 +12,7 @@ import {
   insertAfter, insertSegments, setSpeaker, deleteLines, toggleLines, repeatBlock, pauseMenu, readAsPassage, alternateSpeakers, insertFlow,
   writeMode, setWriteMode, setLineFlow,
 } from "./editor.js";
-import { segmentFlow } from "./ops.js";
+import { segmentFlow, buildTranscript, replaceText } from "./ops.js";
 import { initCast, renderCast, setSpeakerVoice, ensureSpeakerForNewProject } from "./cast.js";
 import { initInspector, renderInspector, inspectorEditing, focusInspectorField } from "./inspector.js";
 import { initVoicePicker, openVoicePicker } from "./voice-picker.js";
@@ -46,7 +46,7 @@ const ctx = {
   openLibrary, openExport, focusInspector, undo: () => doUndo(-1), setEngine, refreshSelection, afterInsert, renderTabs,
   applyDisplay, pickDocument, readDocument, repeatBlock, refreshBed: () => renderBed(), openComposer: (text) => openComposer(text),
   selectedIds, openRateDialog: (scope, speaker) => openRateDialog(scope, speaker), setLineFlow: (ids, mode) => setLineFlow(ids, mode),
-  refreshInspector: () => renderInspector(),
+  refreshInspector: () => renderInspector(), setInspectorShown: (show) => setInspectorShown(show), copyTranscript,
 };
 
 // ---- clip requests -------------------------------------------------------------------------------------
@@ -161,11 +161,126 @@ function applyDisplay() {
   if (stack) document.body.style.setProperty("--font-script", stack); else document.body.style.removeProperty("--font-script");
   document.body.style.setProperty("--script-size", `${state.prefs.editorFontSize}px`);
   $("app").classList.toggle("sidebar-hidden", state.prefs.sidebarHidden);
+  $("app").classList.toggle("inspector-hidden", state.prefs.inspectorHidden);
+  $("expandInspector").setAttribute("aria-pressed", String(inspectorShown()));
+  if (state.prefs.inspectorWidth) $("app").style.setProperty("--inspector-w", `${state.prefs.inspectorWidth}px`); else $("app").style.removeProperty("--inspector-w");
+  document.body.dataset.editorWidth = state.prefs.editorWidth;
   $("speedSelect").value = String(state.prefs.speed);
   player.setSpeed(state.prefs.speed);
   $("followBtn").setAttribute("aria-pressed", String(state.prefs.follow));
 }
 darkQuery.addEventListener?.("change", applyDisplay);
+
+// ---- side panels: the left sidebar and the right property pane both fold away ---------------------------------
+const narrowQuery = matchMedia("(max-width: 980px)");
+function inspectorShown() { return narrowQuery.matches ? $("app").classList.contains("inspector-open") : !state.prefs.inspectorHidden; }
+function setInspectorShown(show) {
+  if (narrowQuery.matches) $("app").classList.toggle("inspector-open", show); // on a small window it slides over the script
+  else { setPref("inspectorHidden", !show); }
+  applyDisplay();
+  if (show) renderInspector();
+}
+function setSidebarShown(show) {
+  if (narrowQuery.matches) $("app").classList.toggle("sidebar-open", show);
+  else { setPref("sidebarHidden", !show); applyDisplay(); }
+}
+const sidebarShown = () => (narrowQuery.matches ? $("app").classList.contains("sidebar-open") : !state.prefs.sidebarHidden);
+narrowQuery.addEventListener?.("change", () => { $("app").classList.remove("inspector-open", "sidebar-open"); applyDisplay(); });
+
+/** Drag the pane's left edge to make it wider or narrower (Office task-pane style); double-click resets. */
+function initInspectorResizer() {
+  const handle = $("inspectorResizer");
+  const MIN = 260, MAX = 560;
+  const setWidth = (width, save = false) => {
+    const room = $("app").querySelector(".body").getBoundingClientRect().width - 420; // keep the script usable
+    const next = Math.round(Math.max(MIN, Math.min(MAX, room, width)));
+    $("app").style.setProperty("--inspector-w", `${next}px`);
+    if (save) setPref("inspectorWidth", next);
+  };
+  handle.addEventListener("pointerdown", (event) => {
+    if (event.button !== 0) return;
+    event.preventDefault();
+    handle.setPointerCapture(event.pointerId);
+    const right = $("app").querySelector(".body").getBoundingClientRect().right;
+    document.body.classList.add("resizing");
+    const move = (e) => setWidth(right - e.clientX);
+    const up = (e) => {
+      handle.removeEventListener("pointermove", move);
+      document.body.classList.remove("resizing");
+      setWidth(right - e.clientX, true);
+    };
+    handle.addEventListener("pointermove", move);
+    handle.addEventListener("pointerup", up, { once: true });
+    handle.addEventListener("pointercancel", up, { once: true });
+  });
+  handle.addEventListener("dblclick", () => { setPref("inspectorWidth", 0); applyDisplay(); });
+  handle.addEventListener("keydown", (event) => {
+    if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+    event.preventDefault();
+    setWidth($("inspector").getBoundingClientRect().width + (event.key === "ArrowLeft" ? 20 : -20), true);
+  });
+}
+
+// ---- find & replace ----------------------------------------------------------------------------------------
+async function openReplace(term = $("findInput").value.trim()) {
+  const target = project();
+  const selected = tab().ui.selected.size > 1 ? new Set(selectedIds()) : null;
+  const findBox = el("input", { type: "text", value: term, spellcheck: "false", "aria-label": "查找内容" });
+  const withBox = el("input", { type: "text", spellcheck: "false", "aria-label": "替换为" });
+  const matchCase = el("input", { type: "checkbox", checked: true });
+  const wholeWord = el("input", { type: "checkbox", checked: /^[A-Za-z0-9' -]+$/.test(term) || null });
+  const onlySelected = el("input", { type: "checkbox", checked: Boolean(selected) || null, disabled: !selected || null });
+  const note = el("p", { class: "replace-note" });
+  const lines = () => target.segments.filter((segment) => segment.type === "speech" && (!onlySelected.checked || selected?.has(segment.id)));
+  const options = () => ({ matchCase: matchCase.checked, wholeWord: wholeWord.checked });
+  const count = () => lines().reduce((sum, segment) => sum + replaceText(segment.text, findBox.value, "", options()).count, 0);
+  const refresh = () => { const n = findBox.value ? count() : 0; note.textContent = findBox.value ? (n ? `共 ${n} 处会被替换` : "没有找到") : "输入要查找的文字"; };
+  for (const input of [findBox, matchCase, wholeWord, onlySelected]) input.addEventListener("input", refresh);
+  for (const input of [findBox, withBox]) input.addEventListener("keydown", (event) => { if (event.key === "Enter") { event.preventDefault(); $("confirmOk").click(); } });
+  refresh();
+  const body = el("div", { class: "replace-form" }, [
+    el("label", { class: "field" }, ["查找", findBox]),
+    el("label", { class: "field" }, ["替换为", withBox]),
+    el("div", { class: "replace-options" }, [
+      el("label", { class: "check" }, [matchCase, "区分大小写"]),
+      el("label", { class: "check", title: "Tom 不会匹配到 Tommy" }, [wholeWord, "整个单词"]),
+      el("label", { class: "check" }, [onlySelected, selected ? `只在所选 ${selected.size} 句里` : "只在所选句子里"]),
+    ]),
+    note,
+  ]);
+  setTimeout(() => { (term ? withBox : findBox).focus(); }, 0);
+  if (!(await confirmDialog({ title: "查找与替换", body, ok: "全部替换" }))) return;
+  const from = findBox.value;
+  const to = withBox.value;
+  if (!from) return;
+  const ids = new Set(lines().map((segment) => segment.id));
+  let total = 0;
+  commit((p) => {
+    for (const segment of p.segments) {
+      if (!ids.has(segment.id)) continue;
+      const result = replaceText(segment.text, from, to, options());
+      if (result.count) { segment.text = result.text; total += result.count; }
+    }
+  }, { kind: "structure" });
+  if (!total) { toast(`没有找到“${from}”`); return; }
+  // Show what changed: the find box now looks for the new text.
+  const find = $("findInput");
+  find.value = to.trim();
+  find.dispatchEvent(new Event("input"));
+  toast(`已把 ${total} 处“${from}”替换为“${to || "（空）"}”`, { actions: [{ label: "撤销", run: () => doUndo(-1) }] });
+}
+
+async function copyTranscript() {
+  const text = buildTranscript(project());
+  if (!text.trim()) { toast("稿件还是空的"); return; }
+  try { await navigator.clipboard.writeText(text); } catch {
+    const area = el("textarea", { style: { position: "fixed", opacity: "0" } });
+    area.value = text;
+    document.body.append(area); area.select(); document.execCommand("copy"); area.remove();
+  }
+  const lines = text.split("\n").filter((line) => line.trim()).length;
+  toast("已复制听力原文", { detail: `${lines} 行，可以直接粘贴到 Word；对话标 W: / M:，朗读段落不加标签` });
+}
 
 // ---- playback -----------------------------------------------------------------------------------------
 function playSegments(segments, options = {}) {
@@ -390,7 +505,7 @@ function insertCue(type, index = null) {
   setCurrent(segment.id, { focus: true });
 }
 function focusInspector(name) {
-  if (state.prefs.inspectorHidden) setPref("inspectorHidden", false);
+  if (!inspectorShown()) setInspectorShown(true);
   renderInspector();
   focusInspectorField(name);
 }
@@ -459,11 +574,10 @@ function wire() {
   $("openTemplates").addEventListener("click", openTemplates);
   $("openDisplay").addEventListener("click", openDisplay);
   $("openHelp").addEventListener("click", openHelp);
-  $("collapseSidebar").addEventListener("click", () => { setPref("sidebarHidden", true); applyDisplay(); });
-  $("expandSidebar").addEventListener("click", () => {
-    if (matchMedia("(max-width: 980px)").matches) $("app").classList.toggle("sidebar-open");
-    else { setPref("sidebarHidden", false); applyDisplay(); }
-  });
+  $("collapseSidebar").addEventListener("click", () => setSidebarShown(false));
+  $("expandSidebar").addEventListener("click", () => setSidebarShown(!sidebarShown()));
+  $("expandInspector").addEventListener("click", () => setInspectorShown(!inspectorShown()));
+  initInspectorResizer();
 
   const title = $("projectTitle");
   title.addEventListener("input", () => {
@@ -475,6 +589,7 @@ function wire() {
   title.addEventListener("keydown", (event) => { if (event.key === "Enter") { event.preventDefault(); title.blur(); } });
 
   $("engineSwitch").addEventListener("click", (event) => { const button = event.target.closest("[data-engine]"); if (button) setEngine(button.dataset.engine); });
+  let modeHints = 0;
   $("modeSwitch").addEventListener("click", (event) => {
     const button = event.target.closest("[data-mode]");
     if (!button) return;
@@ -488,7 +603,10 @@ function wire() {
     if (target.settings.scriptMode !== mode) { target.settings.scriptMode = mode; scheduleSave(); }
     const reading = mode === "reading";
     const convert = lineFlow && lineFlow !== mode ? [{ label: reading ? "把当前句改为朗读" : "把当前句改为对话", run: () => setLineFlow(tab().ui.selected.size > 1 ? selectedIds() : [id], mode) }] : [];
-    toast(reading ? "接下来写朗读段落" : "接下来写对话", { detail: reading ? "按回车或「添加一段朗读」，由旁白接着往下读。已写的内容不变，随时可以切回对话。" : "按回车或「添加一句对话」，说话人自动轮换。已写的内容不变，随时可以切回朗读。", actions: convert, timeout: 4200 });
+    // One toast at a time (it replaces the last one); the explanation only the first couple of times.
+    modeHints += 1;
+    const detail = modeHints <= 2 ? (reading ? "按回车或「添加一段朗读」，由旁白接着往下读。已写的内容不变。" : "按回车或「添加一句对话」，说话人自动轮换。已写的内容不变。") : "";
+    toast(reading ? "接下来写朗读段落" : "接下来写对话", { key: "writemode", detail, actions: convert, timeout: convert.length ? 5000 : 2200 });
     // Back to the line, so Enter continues right away.
     if (index >= 0 && target.segments[index].type === "speech") setCurrent(id, { select: false, focus: true, caret: "end" });
   });
@@ -518,6 +636,8 @@ function wire() {
   find.addEventListener("input", debounce(() => { tab().ui.find = find.value; find.parentElement.classList.toggle("has-value", Boolean(find.value)); renderScript(); }, 120));
   find.addEventListener("keydown", (event) => { if (event.key === "Escape") { find.value = ""; find.dispatchEvent(new Event("input")); find.blur(); } });
   $("clearFind").addEventListener("click", () => { find.value = ""; find.dispatchEvent(new Event("input")); });
+  $("findBarClear").addEventListener("click", () => { find.value = ""; find.dispatchEvent(new Event("input")); });
+  $("openReplace").addEventListener("click", () => openReplace());
   $("undoBtn").addEventListener("click", () => doUndo(-1));
   $("redoBtn").addEventListener("click", () => doUndo(1));
 
@@ -639,7 +759,16 @@ function onGlobalKey(event) {
     if (key === "b" && event.shiftKey) { event.preventDefault(); return insertCue("beep"); }
     if (key === "p" && event.shiftKey) { event.preventDefault(); return insertCue("silence"); }
     if (key === "a" && !typing) { event.preventDefault(); return selectAll(); }
+    if (key === "b" && !event.shiftKey) { event.preventDefault(); return setSidebarShown(!sidebarShown()); }
+    if (key === "h") {
+      event.preventDefault();
+      const area = event.target.tagName === "TEXTAREA" ? event.target : null;
+      const picked = area ? area.value.slice(area.selectionStart, area.selectionEnd).trim() : "";
+      return openReplace(picked && !picked.includes("\n") ? picked : $("findInput").value.trim());
+    }
   }
+  // Ctrl+Alt+B: the right-hand property pane (as the secondary sidebar in VS Code).
+  if (mod && event.altKey && key === "b") { event.preventDefault(); return setInspectorShown(!inspectorShown()); }
   if (event.key === "F1") { event.preventDefault(); return openHelp(); }
   if (event.key === "F5") { event.preventDefault(); return event.shiftKey ? playFrom(tab().ui.current) : playFrom(null); }
   if (event.key === "Escape") {

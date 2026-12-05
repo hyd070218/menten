@@ -349,6 +349,12 @@ export function createRenderer({ speech, dataRoot, ffmpeg, renderMedia, mediaFil
         fs.writeFileSync(`${stem}.lrc`, "﻿" + lrc, "utf8");
         job.subtitlePaths = [`${stem}.srt`, `${stem}.lrc`];
       }
+      const transcript = typeof payload.target.transcript === "string" ? payload.target.transcript.slice(0, 2_000_000) : "";
+      if (transcript.trim()) {
+        const stem = target.slice(0, -path.extname(target).length);
+        fs.writeFileSync(`${stem}-听力原文.txt`, "\ufeff" + transcript.replace(/\r?\n/g, "\r\n"), "utf8");
+        job.transcriptPath = `${stem}-听力原文.txt`;
+      }
       job.filename = path.basename(target);
     }
     job.status = "done";
@@ -390,7 +396,7 @@ export function createRenderer({ speech, dataRoot, ffmpeg, renderMedia, mediaFil
     const eta = job.status === "running" && job.percent > 5 ? Math.max(0, Math.round(elapsed * (100 - job.percent) / job.percent)) : null;
     return {
       id: job.id, status: job.status, percent: Math.round(job.percent), message: job.message, error: job.error, code: job.code,
-      filename: job.filename, savedPath: job.savedPath, subtitlePaths: job.subtitlePaths || [], elapsedSeconds: Math.round(elapsed), etaSeconds: eta,
+      filename: job.filename, savedPath: job.savedPath, subtitlePaths: job.subtitlePaths || [], transcriptPath: job.transcriptPath || "", elapsedSeconds: Math.round(elapsed), etaSeconds: eta,
       cacheHits: job.cacheHits, renderCacheHit: job.renderCacheHit, duration: job.duration || 0,
     };
   }

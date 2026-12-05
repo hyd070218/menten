@@ -78,3 +78,35 @@ test("new lines take the script's default speed, pitch and volume", () => {
   const line = makeLine("男声", "", target, { flow: "dialogue" });
   assert.deepEqual([line.rate, line.pitch, line.volume, line.flow, line.pauseAfter], [-20, 10, -15, "dialogue", 650]);
 });
+
+test("transcript: W/M labels, unlabelled reading, blocks split at cues", async () => {
+  const { buildTranscript } = await import("../src/web/ops.js");
+  const p = {
+    name: "Unit 3",
+    settings: { scriptMode: "dialogue" },
+    cast: [],
+    segments: [
+      { id: "a", type: "speech", speaker: "旁白", flow: "reading", text: "Many students find it hard." },
+      { id: "b", type: "speech", speaker: "旁白", flow: "reading", text: "Here are some ideas." },
+      { id: "c", type: "beep" },
+      { id: "d", type: "speech", speaker: "女声", flow: "dialogue", text: "Hi Tom." },
+      { id: "e", type: "silence", duration: 3000 },
+      { id: "f", type: "speech", speaker: "男声", flow: "dialogue", text: "Hi.\nHow are you?" },
+      { id: "g", type: "speech", speaker: "男声", flow: "dialogue", text: "Off", enabled: false },
+      { id: "h", type: "speech", speaker: "旁白", flow: "reading", text: "听下面一段对话。" },
+    ],
+  };
+  assert.equal(buildTranscript(p), "Unit 3\n\nMany students find it hard.\nHere are some ideas.\n\nW: Hi Tom.\nM: Hi. How are you?\n\n听下面一段对话。");
+  assert.equal(buildTranscript(p, { title: false }).startsWith("Many"), true);
+  assert.equal(buildTranscript({ ...p, name: "Hi Tom. Did you finish the history…" }).startsWith("Many"), true);
+  assert.equal(buildTranscript({ ...p, name: "Many students find it hard." }).startsWith("Many students find it hard.\nHere"), true);
+});
+
+test("replace: whole word and case options", async () => {
+  const { replaceText } = await import("../src/web/ops.js");
+  assert.deepEqual(replaceText("Tom met Tommy. tom!", "Tom", "Jack", { wholeWord: true }), { text: "Jack met Tommy. tom!", count: 1 });
+  assert.deepEqual(replaceText("Tom met Tommy. tom!", "Tom", "Jack", { wholeWord: true, matchCase: false }), { text: "Jack met Tommy. Jack!", count: 2 });
+  assert.deepEqual(replaceText("Tom met Tommy.", "Tom", "Jack"), { text: "Jack met Jackmy.", count: 2 });
+  assert.deepEqual(replaceText("a.b a.b", "a.b", "x"), { text: "x x", count: 2 });
+  assert.deepEqual(replaceText("图书馆在图书馆旁边", "图书馆", "博物馆", { wholeWord: true }), { text: "博物馆在博物馆旁边", count: 2 });
+});

@@ -212,11 +212,29 @@ input[type="range"] { accent-color: var(--accent); width: 100%; height: 18px; ma
 .save-state.dirty { color: var(--warn); }
 .top-actions { display: flex; align-items: center; gap: 10px; }
 
-.body { display: grid; grid-template-columns: minmax(0, 1fr) 316px; min-height: 0; }
-.body.inspector-hidden { grid-template-columns: minmax(0, 1fr) 0; }
-.body.inspector-hidden .inspector { display: none; }
+/* The property pane: --inspector-w is the user's dragged width; never more than 46% of the space. */
+.body { --insp: 316px; --insp-w: min(var(--inspector-w, var(--insp)), 46%); position: relative; display: grid; grid-template-columns: minmax(0, 1fr) var(--insp-w); min-height: 0; }
+.app.inspector-hidden .body { grid-template-columns: minmax(0, 1fr) 0; }
+.app.inspector-hidden .inspector, .app.inspector-hidden .inspector-resizer { display: none; }
+.inspector-resizer { position: absolute; top: 0; bottom: 0; right: calc(var(--insp-w) - 4px); width: 8px; z-index: 6; cursor: col-resize; touch-action: none; outline: none; }
+.inspector-resizer::after { content: ""; position: absolute; top: 0; bottom: 0; left: 3px; width: 2px; background: transparent; transition: background .12s; }
+.inspector-resizer:hover::after, .inspector-resizer:focus-visible::after, body.resizing .inspector-resizer::after { background: var(--accent); }
+body.resizing { cursor: col-resize; user-select: none; }
+body.resizing .editor-column, body.resizing .inspector { pointer-events: none; }
+.show-inspector { display: none; }
+.app.inspector-hidden .show-inspector { display: inline-grid; }
+.show-inspector svg, .pane-hide svg { transform: none; }
+.prop-actions.flush { padding-left: 0; }
+.pane-switch { display: inline-flex; align-items: center; gap: 4px; height: 24px; padding: 0 7px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); color: var(--text-2); font-size: 12px; white-space: nowrap; cursor: pointer; flex: none; }
+.pane-switch:hover { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 35%, var(--line)); }
+.pane-switch svg { width: 13px; height: 13px; }
+.pane-hide { width: 28px; height: 28px; margin: -4px -6px -4px 0; color: var(--text-3); flex: none; }
+.pane-hide:hover { color: var(--text); }
 .editor-column { overflow-y: auto; min-width: 0; scroll-padding: 90px 0 120px; }
-.editor-inner { max-width: 900px; margin: 0 auto; padding: 22px 34px 140px; }
+/* Script width: wide by default; 显示 → 稿件宽度 offers 适中 / 铺满. */
+.editor-inner { max-width: 1320px; margin: 0 auto; padding: 20px 28px 140px; }
+body[data-editor-width="normal"] .editor-inner { max-width: 960px; }
+body[data-editor-width="full"] .editor-inner { max-width: none; }
 
 /* ---------- cast ---------- */
 .cast { margin-bottom: 18px; }
@@ -258,9 +276,14 @@ input[type="range"] { accent-color: var(--accent); width: 100%; height: 18px; ma
 
 /* ---------- script toolbar ---------- */
 .script-toolbar {
-  position: sticky; top: -22px; z-index: 5; display: flex; align-items: center; gap: 6px; padding: 12px 0 10px; margin: 0 0 4px;
+  position: sticky; top: -22px; z-index: 5; display: flex; align-items: center; gap: 2px; padding: 12px 0 10px; margin: 0 0 4px;
   background: linear-gradient(var(--bg) 82%, transparent);
 }
+/* Office-ribbon density: tools sit together next to the writing mode, find / undo / redo on the right. */
+.script-toolbar > .btn.ghost, .script-toolbar > .menu-wrap > .btn.ghost { padding: 0 9px; gap: 5px; }
+.script-toolbar > .icon-btn { width: 32px; }
+.tb-sep { width: 1px; height: 20px; background: var(--line-strong); margin: 0 8px; flex: none; opacity: .7; }
+.script-toolbar .find { margin-right: 4px; }
 .find {
   display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 9px; border-radius: var(--radius-sm);
   border: 1px solid transparent; color: var(--text-3); width: 150px; transition: width .15s, border-color .12s;
@@ -365,6 +388,12 @@ button.chip:hover { color: var(--text); background: var(--press); }
 }
 .add-line:hover { color: var(--accent); background: var(--hover); }
 .no-match { padding: 30px; text-align: center; color: var(--text-3); }
+.find-bar { display: flex; align-items: center; gap: 8px; margin: 0 0 8px; padding: 6px 8px 6px 12px; border-radius: var(--radius-sm); background: var(--accent-softer); color: var(--text-2); font-size: 13px; }
+.find-bar[hidden] { display: none; }
+.find-bar svg { width: 14px; height: 14px; color: var(--accent); }
+.replace-form { display: grid; grid-template-columns: 1fr 1fr; gap: 12px 14px; min-width: min(460px, 80vw); }
+.replace-options { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 6px 18px; }
+.replace-note { grid-column: 1 / -1; margin: 0; font-size: 12.5px; color: var(--text-3); }
 
 /* ---------- empty state ---------- */
 .empty { padding: 6px 0 20px; }
@@ -718,8 +747,8 @@ body.file-drag::after {
 @keyframes toast-in { from { transform: translateY(8px); opacity: 0; } }
 
 @media (max-width: 1180px) {
-  .body { grid-template-columns: minmax(0, 1fr) 280px; }
-  .editor-inner { padding-left: 20px; padding-right: 20px; }
+  .body { --insp: 280px; }
+  .editor-inner { padding-left: 18px; padding-right: 18px; }
 }
 @media (max-width: 980px) {
   .app { grid-template-columns: 0 minmax(0, 1fr); }
@@ -727,8 +756,12 @@ body.file-drag::after {
   .app .show-sidebar { display: inline-grid; }
   .app.sidebar-open { grid-template-columns: 220px minmax(0, 1fr); }
   .app.sidebar-open .sidebar { visibility: visible; }
-  .body { grid-template-columns: minmax(0, 1fr) 0; }
-  .inspector { display: none; }
+  .body, .app.inspector-hidden .body { grid-template-columns: minmax(0, 1fr) 0; }
+  .inspector, .inspector-resizer { display: none; }
+  .app .show-inspector { display: inline-grid; }
+  .show-inspector[aria-pressed="true"] { color: var(--accent); background: var(--accent-softer); }
+  /* On a small window the pane slides over the script instead of squeezing it. */
+  .app.inspector-open .inspector { display: block; position: absolute; top: 0; right: 0; bottom: 0; width: min(320px, 92%); z-index: 20; box-shadow: var(--shadow-md), -8px 0 28px rgba(0, 0, 0, .12); }
   .top-actions .btn span + * { display: none; }
   .line { grid-template-columns: 40px 92px minmax(0, 1fr) auto; column-gap: 8px; }
 }

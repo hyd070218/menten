@@ -6,6 +6,7 @@ import { getVoice } from "./voice-model.js";
 import { buildExamPreset, createBeep, createMusic, createSilence, estimateProjectSeconds, normalizeBed } from "../shared/project.js";
 import { openDisplayFonts, renderFontFields } from "./fonts.js";
 import { safeFilename } from "../shared/ssml.js";
+import { buildTranscript } from "./ops.js";
 
 let ctx = null;
 let job = null;
@@ -31,6 +32,7 @@ export function initDialogs(context) {
   $("themeSelect").addEventListener("change", () => { setPref("theme", $("themeSelect").value); ctx.applyDisplay(); });
   $("fontSizeSelect").addEventListener("change", () => { setPref("editorFontSize", Number($("fontSizeSelect").value)); ctx.applyDisplay(); renderFontFields(); });
   $("fontFaceSelect").addEventListener("change", () => { setPref("scriptFont", $("fontFaceSelect").value); ctx.applyDisplay(); renderFontFields(); });
+  $("editorWidthSelect").addEventListener("change", () => { setPref("editorWidth", $("editorWidthSelect").value); ctx.applyDisplay(); });
 }
 
 // ---- export ----------------------------------------------------------------------------------
@@ -48,6 +50,7 @@ export function openExport() {
   $("exportTrailing").value = (Number(settings.trailingSilence) || 0) / 1000;
   $("exportNormalize").checked = settings.normalizeAudio !== false;
   $("exportSubtitles").checked = state.prefs.exportSubtitles;
+  $("exportTranscript").checked = state.prefs.exportTranscript;
   const count = target.segments.filter((segment) => segment.enabled !== false && segment.type === "speech").length;
   $("exportSummary").textContent = `${count} 句台词 · 预计 ${fmtTime(estimateProjectSeconds(target))}`;
   const offline = settings.speechMode === "offline";
@@ -87,10 +90,11 @@ async function startExport() {
     });
   }, { kind: "settings" });
   setPref("exportSubtitles", $("exportSubtitles").checked);
+  setPref("exportTranscript", $("exportTranscript").checked);
   try {
     if (folder) { await api.checkFolder(folder); setPref("exportDirectory", folder); }
   } catch (error) { toast(`无法写入这个文件夹：${error.message}`, { error: true }); return; }
-  runExport({ directory: folder, subtitles: $("exportSubtitles").checked });
+  runExport({ directory: folder, subtitles: $("exportSubtitles").checked, transcript: $("exportTranscript").checked ? buildTranscript(project()) : "" });
 }
 
 export async function runExport(target) {
@@ -117,7 +121,7 @@ export async function runExport(target) {
       if (status.savedPath) actions.push({ label: "打开文件夹", run: () => api.reveal(status.savedPath).catch((error) => toast(error.message, { error: true })) });
       actions.push({ label: "播放成品", run: () => ctx.playFile(`/api/jobs/${jobId}/audio`, status.filename) });
       if (!status.savedPath) actions.push({ label: "下载", run: () => { const a = el("a", { href: `/api/jobs/${jobId}/download`, download: status.filename }); document.body.append(a); a.click(); a.remove(); } });
-      toast(`已导出 ${status.filename}`, { detail: `${detail}${status.subtitlePaths?.length ? " · 已生成 SRT/LRC 字幕" : ""}`, actions, timeout: 15000 });
+      toast(`已导出 ${status.filename}`, { detail: `${detail}${status.subtitlePaths?.length ? " · 已生成 SRT/LRC 字幕" : ""}${status.transcriptPath ? " · 已生成听力原文" : ""}`, actions, timeout: 15000 });
       ctx.lastExport = { jobId, ...status };
     } else if (status.status === "cancelled" || job?.cancelled) toast("已取消导出");
     else throw Object.assign(new Error(status.error || "导出失败"), { code: status.code });
@@ -396,7 +400,8 @@ const SHORTCUTS = [
   ["写稿", [["Enter", "下一句（对话里自动换人，朗读段落里同一人续读）"], ["Shift Enter", "句内换行"], ["Tab / Shift Tab", "切换说话人"], ["Ctrl 1…9", "指定第 N 个角色"], ["W: / M: / 人名:", "行首输入即可识别角色"], ["Backspace（行首）", "与上一句合并"], ["Alt ↑ / ↓", "上移 / 下移"], ["Ctrl D", "复制当前句"], ["Ctrl Shift K", "删除当前句"]]],
   ["选择与排序", [["点小方框", "勾选这一句（可多选）"], ["按住小方框向下拖", "连续勾选多句"], ["Shift 点小方框 / 行号", "选中一段"], ["Shift ↑ / ↓（行首 / 行尾）", "把选择扩到上一句 / 下一句"], ["拖动行号", "调整顺序（选中多句时一起移动）"], ["Ctrl A（未在输入时）", "全选"], ["Esc", "取消选择"]]],
   ["试听与导出", [["Ctrl Enter", "试听当前句"], ["空格", "播放 / 暂停（不在输入时）"], ["F5", "从头试听整稿"], ["Shift F5", "从当前句开始播放"], ["Esc", "停止播放"], ["Ctrl E", "导出音频"]]],
-  ["稿件", [["Ctrl N", "新建稿件"], ["Ctrl O", "打开工程文件"], ["Ctrl S", "保存工程文件（.mvsproj）"], ["Ctrl Shift V", "粘贴整稿"], ["Ctrl Shift B", "在当前句后插入提示音"], ["Ctrl Shift P", "在当前句后插入作答留白"], ["Ctrl Z / Ctrl Y", "撤销 / 重做"], ["Ctrl F", "查找台词"]]],
+  ["稿件", [["Ctrl N", "新建稿件"], ["Ctrl O", "打开工程文件"], ["Ctrl S", "保存工程文件（.mvsproj）"], ["Ctrl Shift V", "粘贴整稿"], ["Ctrl Shift B", "在当前句后插入提示音"], ["Ctrl Shift P", "在当前句后插入作答留白"], ["Ctrl Z / Ctrl Y", "撤销 / 重做"], ["Ctrl F", "查找台词"], ["Ctrl H", "查找与替换（如把 Tom 全部换成 Jack）"]]],
+  ["窗口", [["Ctrl B", "收起 / 展开左侧栏"], ["Ctrl Alt B", "收起 / 展开右侧属性栏"], ["拖动属性栏左边缘", "调宽或调窄属性栏（双击恢复）"]]],
 ];
 export function openHelp() {
   $("helpVersion").textContent = `声序 ${state.info?.version || ""} · 稿件自动保存在便携目录 UserData 中`;
@@ -417,6 +422,8 @@ export function openHelp() {
     "整稿不用整理格式：直接粘贴或把 Word / TXT 拖进窗口，说话人、题号、选项、答案与译文会自动识别；被略过的内容可以在下方逐条恢复。",
     "把音频文件拖进窗口会上传到“我的上传”并插入到当前位置；工具栏“背景音乐”可为整稿垫乐，说话时自动压低。",
     "选中提示音后，右侧面板的下拉框可以直接换成库里的任意提示音，选中即试听。",
+    "听力原文：导出时勾选“同时生成听力原文”，会在音频旁边生成 TXT（对话标 W: / M:）；也可以在右侧“稿件概览”点“复制听力原文”，直接粘贴到 Word。",
+    "右侧属性栏可以收起（Ctrl+Alt+B），拖动它的左边缘可以调宽；“显示”里可以把稿件宽度设为适中、宽或铺满窗口。",
   ].map((tip) => `<li>${tip}</li>`).join("") }));
   $("helpDialog").showModal();
 }
@@ -424,6 +431,7 @@ export function openDisplay() {
   $("themeSelect").value = state.prefs.theme;
   $("fontSizeSelect").value = String(state.prefs.editorFontSize);
   $("fontFaceSelect").value = state.prefs.scriptFont;
+  $("editorWidthSelect").value = state.prefs.editorWidth;
   openDisplayFonts();
   $("displayDialog").showModal();
 }

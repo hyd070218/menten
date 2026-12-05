@@ -53,9 +53,11 @@ export const fmtSeconds = (ms) => {
 };
 
 // ---- toasts ------------------------------------------------------------------------
-export function toast(message, { detail = "", actions = [], error = false, timeout } = {}) {
+/** `key`: a toast with the same key replaces the previous one instead of stacking on it. */
+export function toast(message, { detail = "", actions = [], error = false, timeout, key = "" } = {}) {
   const host = $("toasts");
-  const node = el("div", { class: `toast${error ? " error" : ""}`, role: error ? "alert" : "status" });
+  if (key) for (const old of host.querySelectorAll(`.toast[data-key="${key}"]`)) old.remove();
+  const node = el("div", { class: `toast${error ? " error" : ""}`, role: error ? "alert" : "status", dataset: key ? { key } : undefined });
   const msg = el("div", { class: "msg" }, [message]);
   if (detail) msg.append(el("small", { text: detail }));
   node.append(msg);

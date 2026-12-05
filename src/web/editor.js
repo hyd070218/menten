@@ -63,6 +63,8 @@ export function renderScript() {
   $("emptyState").hidden = !empty;
   $("addLine").hidden = empty || Boolean(find);
   $("noMatch").hidden = !find || matches > 0 || empty;
+  $("findBar").hidden = !find || empty;
+  if (find) $("findBarText").textContent = matches ? `“${find}”：找到 ${matches} 项，其余已暂时隐藏` : `没有找到“${find}”`;
   if (!nativeSizing) requestAnimationFrame(() => { for (const row of container.children) { const area = row.querySelector("textarea"); if (area) autoGrow(area); } });
   renderSelection();
 }

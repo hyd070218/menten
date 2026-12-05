@@ -179,3 +179,49 @@ export function joinText(left, right) {
   const tight = /[\u3400-\u9fff，。！？；：(\[“‘]$/.test(left) || /^[\u3400-\u9fff,.!?;:)\]”’'，。！？；：]/.test(right);
   return left + (tight ? "" : " ") + right;
 }
+
+/**
+ * The listening transcript (听力原文) as plain text: one line per spoken sentence, "W: …" / "M: …" for the
+ * standard English talkers, the role name otherwise, and reading paragraphs without a label. Cues and music
+ * start a new block; pauses and replays are left out. Disabled lines are skipped.
+ */
+export function buildTranscript(target = project(), { title = true } = {}) {
+  const blocks = [];
+  let block = [];
+  let lastFlow = "";
+  const flush = () => { if (block.length) blocks.push(block); block = []; };
+  target.segments.forEach((segment, index) => {
+    if (segment.enabled === false) return;
+    if (segment.type === "beep" || segment.type === "music") { flush(); lastFlow = ""; return; }
+    if (segment.type !== "speech") return;
+    const text = String(segment.text || "").replace(/\s*\n\s*/g, " ").trim();
+    if (!text) return;
+    const flow = segmentFlow(index, target);
+    if (lastFlow && flow !== lastFlow) flush();
+    lastFlow = flow;
+    const name = String(segment.speaker || "").trim();
+    if (flow === "reading" || !name || name === NARRATOR) { block.push(text); return; }
+    const latin = !/[㐀-鿿]/.test(text);
+    const label = latin && name === "女声" ? "W" : latin && name === "男声" ? "M" : name;
+    block.push(/[㐀-鿿]/.test(label) ? `${label}：${text}` : `${label}: ${text}`);
+  });
+  flush();
+  const body = blocks.map((lines) => lines.join("\n")).join("\n\n");
+  // A name the app made up (untitled, or the first line cut short with "…") is not worth printing as a title.
+  const name = String(target.name || "").trim();
+  const first = target.segments.find((segment) => segment.type === "speech" && String(segment.text || "").trim());
+  const stem = name.replace(/(…|\.\.\.)$/, "").trim();
+  const madeUp = !name || /^未命名/.test(name) || /(…|\.\.\.)$/.test(name) || Boolean(first && stem && String(first.text).trim().startsWith(stem));
+  return title && !madeUp ? `${name}\n\n${body}` : body;
+}
+
+/** Replace `find` in `text`; returns the new text and how many places changed. */
+export function replaceText(text, find, replacement, { matchCase = true, wholeWord = false } = {}) {
+  if (!find) return { text, count: 0 };
+  const escaped = find.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  // Whole word only makes sense at Latin letter/digit edges; Chinese has no spaces between words.
+  const pattern = wholeWord ? `(?<![A-Za-z0-9'])${escaped}(?![A-Za-z0-9'])` : escaped;
+  let count = 0;
+  const next = String(text).replace(new RegExp(pattern, matchCase ? "g" : "gi"), () => { count += 1; return replacement; });
+  return { text: next, count };
+}

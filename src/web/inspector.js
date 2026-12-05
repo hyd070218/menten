@@ -29,11 +29,19 @@ const FLOW_OPTIONS = [
   { value: "reading", label: "朗读", icon: "book", title: "朗读段落：回车后由同一人接着读" },
 ];
 
-function head(title, { color = "", badges = [] } = {}) {
+// "整稿" in the header shows the whole-script pane while a line is selected; picking another line returns.
+let overviewFor;
+function head(title, { color = "", badges = [], overview = false } = {}) {
+  const current = tab().ui.current;
+  const toggle = overview
+    ? (current ? el("button", { class: "pane-switch", type: "button", title: "回到当前句的设置", text: "当前句", onclick: () => { overviewFor = undefined; renderInspector(); } }) : null)
+    : el("button", { class: "pane-switch", type: "button", title: "整稿设置：全部台词的语速、音调、音量，导出与听力原文", html: `${icon("layout", 13)}<span>整稿</span>`, onclick: () => { overviewFor = current ?? null; renderInspector(); } });
   return el("div", { class: "pane-header" }, [
     color ? el("span", { class: "pane-dot", style: { background: color } }) : null,
     el("h3", { text: title }),
     ...badges.filter(Boolean).map((text) => el("span", { class: "pane-badge", text })),
+    toggle,
+    el("button", { class: "icon-btn ghost pane-hide", type: "button", title: "收起属性栏（Ctrl+Alt+B）", "aria-label": "收起属性栏", html: icon("panelRight", 16), onclick: () => ctx.setInspectorShown(false) }),
   ]);
 }
 
@@ -57,8 +65,9 @@ export function renderInspector() {
   const segment = target.segments.find((item) => item.id === current.ui.current);
   const index = segment ? target.segments.indexOf(segment) : -1;
   let parts;
-  if (ids.length > 1) parts = multiInspector(ids, target);
-  else if (!segment) parts = projectInspector(target);
+  if (overviewFor !== undefined && overviewFor !== (current.ui.current ?? null)) overviewFor = undefined;
+  if (overviewFor !== undefined || (!segment && ids.length <= 1)) parts = projectInspector(target);
+  else if (ids.length > 1) parts = multiInspector(ids, target);
   else if (segment.type === "speech") parts = speechInspector(segment, index, target);
   else if (segment.type === "silence") parts = silenceInspector(segment, index);
   else if (segment.type === "beep") parts = beepInspector(segment, index);
@@ -260,7 +269,7 @@ function projectInspector(target) {
   const shared = (key) => (all.length ? (all.every((segment) => (Number(segment[key]) || 0) === (Number(all[0][key]) || 0)) ? Number(all[0][key]) || 0 : null) : Number(settings[key]) || 0);
   const tone = (label, key, spec) => { const value = shared(key); return valueField({ label, name: `all-${key}`, spec, value: value ?? 0, mixed: value == null, onChange: (v) => applyAll(key, v) }); };
   return [
-    head("稿件概览"),
+    head("稿件概览", { overview: true }),
     el("div", { class: "pane-stats" }, [
       stat(String(speech.length), "句台词"), stat(String(target.cast.length), "个角色"), stat(fmtTime(seconds), "预计时长"), stat(String(words), "词 / 字"),
     ]),
@@ -271,7 +280,10 @@ function projectInspector(target) {
     group("export", "导出", [
       row("格式", el("span", { class: "pane-value", text: `${String(settings.outputFormat).toUpperCase()}${settings.outputFormat === "mp3" ? ` · ${settings.mp3Bitrate} kbps` : ""}` })),
       row("首尾静音", el("span", { class: "pane-value", text: `${fmtSeconds(settings.leadingSilence)} / ${fmtSeconds(settings.trailingSilence)}` })),
-      actions([el("button", { class: "btn small", type: "button", html: `${icon("export", 13)}导出设置…`, onclick: () => ctx.openExport() })]),
+      el("div", { class: "prop-actions flush" }, [
+        el("button", { class: "btn small", type: "button", html: `${icon("export", 13)}导出设置…`, onclick: () => ctx.openExport() }),
+        el("button", { class: "btn small ghost", type: "button", title: "复制整稿文字（对话标 W: / M:），可粘贴到 Word 做听力原文", html: `${icon("copy", 13)}复制听力原文`, onclick: () => ctx.copyTranscript() }),
+      ]),
     ]),
     group("tips", "提示", [el("p", { class: "pane-note", html: "点任意一句查看它的声音、语速和停顿。<br>勾选句子左侧的小方框可以多选（按住向下拖连续勾选），再统一修改；拖动序号调整顺序。<br>按 <kbd>F1</kbd> 查看全部快捷键。" })]),
   ];
