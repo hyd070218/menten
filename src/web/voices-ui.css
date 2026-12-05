@@ -1,0 +1,24 @@
+.voice-dialog-card { padding:0; width:min(900px,92vw); }
+.voice-dialog-card .dialog-header { background:var(--soft); padding:21px 24px 18px; border-bottom:1px solid var(--line); }
+.voice-dialog-card .voice-picker-tools,.voice-dialog-card .voice-quick,.voice-dialog-card .voice-picker-count,.voice-dialog-card .voice-list,.voice-dialog-card .dialog-actions { margin-inline:22px; }
+.voice-picker-tools { grid-template-columns:minmax(0,2fr) repeat(3,minmax(0,1fr)); }
+.voice-picker-tools input,.voice-picker-tools select { width:100%; font-size:13px; }
+.voice-quick { display:flex; align-items:center; gap:5px; flex-wrap:wrap; }
+.voice-quick button { padding:4px 10px; border-radius:18px; font-size:12px; background:transparent; }
+.voice-quick button[aria-pressed=true] { background:var(--accent); color:var(--card); border-color:var(--accent); }
+.voice-dialog-card .voice-picker-count{padding:10px 0 5px;font-size:13px}
+.voice-list { display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px;align-content:start;padding:2px; }
+.voice-row { margin:0;padding:8px;gap:5px;min-width:0;border-radius:8px;}
+.voice-row.selected {border-color:var(--accent);background:var(--tint)}
+.voice-main {min-width:86px;display:block;align-self:stretch;overflow:hidden;padding:4px;text-align:left}
+.voice-main strong,.voice-main small {display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.voice-main strong{font-size:15px}.voice-main small{font-size:12px}
+.favorite-button,.voice-preview-button{padding:4px 6px}
+.voice-preview-button{font-size:12px}
+.voice-dialog-card .dialog-actions{padding-bottom:14px}
+@media(max-width:690px){.voice-list{grid-template-columns:1fr}.voice-picker-tools{grid-template-columns:repeat(2,minmax(0,1fr))}.voice-picker-tools input{grid-column:1/-1}.voice-dialog-card .voice-picker-tools,.voice-dialog-card .voice-quick,.voice-dialog-card .voice-picker-count,.voice-dialog-card .voice-list,.voice-dialog-card .dialog-actions{margin-inline:12px}}
+
+.voice-quick select{margin-left:auto;max-width:40%;font-size:12px}
+.voice-current{margin-left:6px;font-size:10px;font-weight:600;color:var(--accent)}
+.voice-list .empty-mini{grid-column:1/-1;padding:18px 6px}
+.favorite-button{font-size:18px;line-height:1.2}

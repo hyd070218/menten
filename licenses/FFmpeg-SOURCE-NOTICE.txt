@@ -1,0 +1,7 @@
+The portable package includes the executable from @ffmpeg-installer/win32-x64 4.1.0,
+identified by that package as FFmpeg build 20181217-f22fcd4 and licensed GPLv3.
+
+When redistributing the binary package, provide the complete corresponding source
+and build information as required by GPLv3. The upstream FFmpeg 4.1 release source
+is published in the FFmpeg release archive. A mere URL may not satisfy every
+redistribution scenario; distributors remain responsible for compliance.

@@ -1,0 +1,8 @@
+node_modules/
+dist/
+.cache/
+android/build/
+*.jks
+*.keystore
+*.blob
+

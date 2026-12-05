@@ -1,0 +1,238 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#f8f7f4"><title>声序 · 微软语音合成工作台</title><link rel="stylesheet" href="styles.css"></head>
+<body data-theme="studio">
+<aside class="rail">
+  <div class="brand"><span class="brand-symbol" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span><div><strong>声序</strong><small>VOICE STUDIO</small></div></div>
+  <div class="rail-content">
+  <button id="newTabBtn" class="new-work"><i data-icon="plus"></i>新建工程</button><div class="rail-label">工作台</div>
+  <nav class="rail-nav" id="ribbonTabs" aria-label="工作台导航">
+    <button id="editorNav" class="current"><i data-icon="tracks"></i>脚本编辑</button>
+    <button data-ribbon="voice"><i data-icon="mic"></i>声音与角色</button>
+    <button data-ribbon="media"><i data-icon="library"></i>音频素材</button>
+    <button data-ribbon="import"><i data-icon="import"></i>导入脚本</button>
+    <button data-ribbon="output"><i data-icon="sliders"></i>输出设置</button>
+  </nav>
+  <div class="rail-label projects-label">打开的工程</div>
+  <nav id="projectTabs" aria-label="打开的工程"></nav>
+  <button id="manageProjectBtn" data-ribbon="project" class="rail-secondary"><i data-icon="folder"></i>工程管理</button>
+  </div>
+  <div class="rail-bottom"><button id="helpBtn"><i data-icon="help"></i>使用说明</button><span id="platformLabel">WebView2 · Windows</span></div>
+</aside>
+<div class="studio">
+<header class="topline">
+  <div class="breadcrumb"><i data-icon="panel"></i>工作台<span>/</span><strong>脚本编辑</strong></div>
+  <div class="top-actions">
+    <span class="autosave"><i id="autosaveDot"></i><span id="autosaveText">本地工作区</span></span>
+    <details class="appearance" id="appearanceMenu"><summary><i data-icon="type"></i><span>显示</span><i data-icon="chevron"></i></summary>
+      <div class="appearance-panel"><label>外观主题 <select id="themeSelect" aria-label="外观主题"><option value="studio">暖陶书房</option><option value="office">Office 经典白</option><option value="chrome">Chrome 清爽蓝</option><option value="graphite">石墨深灰</option><option value="mint">薄荷青</option><option value="paper">暖纸米白</option></select></label><label>脚本字号<select id="editorFontSize"><option value="16">16 px</option><option value="18">18 px</option><option value="20">20 px</option><option value="24">24 px</option><option value="28">28 px</option></select></label></div>
+    </details>
+    <button id="focusMode" class="focus-toggle" aria-pressed="false"><i data-icon="expand"></i><span>专注写稿</span></button>
+  </div>
+</header>
+<main class="shell">
+  <div class="page-heading">
+  <div class="project-identity">
+    <div class="project-caption"><h1><button id="renameProject" title="修改工程名称"><span id="workspaceTitle">脚本工作台</span><i data-icon="edit"></i></button></h1>
+      <div class="project-meta"><button id="projectEngineLink" title="声音与角色"><i data-icon="mic"></i><span id="projectEngineLabel">在线自然语音</span></button><span aria-hidden="true">/</span><button id="projectOutputLink" title="输出设置"><i data-icon="file"></i><span id="projectOutputLabel">MP3</span></button></div>
+    </div>
+  </div>
+  <div class="heading-actions"><button id="quickImport"><i data-icon="import"></i>导入脚本</button><button id="addSpeechBtn"><i data-icon="plus"></i>添加语音段</button></div></div>
+  <section id="composer" class="composer" aria-label="脚本起草">
+    <div class="composer-head"><div class="draft-modes" role="group" aria-label="脚本类型"><button type="button" data-draft-mode="dialogue">听力对话</button><button type="button" data-draft-mode="reading">文章朗读</button></div>
+      <button type="button" id="draftExample" class="quiet">填入示例</button></div>
+    <textarea id="draftText" aria-label="脚本草稿" rows="2" spellcheck="false"></textarea>
+    <div id="draftCast" class="draft-cast" aria-label="草稿说话人配音"></div>
+    <div class="composer-foot">
+      <details id="draftOptions"><summary><i data-icon="sliders"></i>编稿设置</summary><div class="draft-options-panel"><label>朗读节奏<select id="draftPace"><option value="natural">自然停顿</option><option value="answer">每段留白 3 秒</option><option value="shadow">逐段跟读两遍</option></select></label><label>加入位置<select id="draftPosition"><option value="end">脚本末尾</option><option value="after">当前段落之后</option></select></label></div></details>
+      <div class="draft-actions"><button type="button" id="draftListen" title="按草稿中的分段、声音和停顿试听" disabled><i data-icon="play"></i>试听草稿</button><button type="button" class="primary" id="draftAdd" title="加入脚本（Ctrl+Enter）" disabled>加入脚本 <i data-icon="enter"></i></button></div>
+    </div>
+    <details id="draftBreakdown" hidden><summary><span id="draftCount"></span> · 查看分段</summary><ol id="draftPreview"></ol></details>
+  </section>
+  <details class="timeline-fold" id="timelineFold"><summary><span><i data-icon="wave"></i>编排时间线</span><span><span id="timelineBrief"></span><i data-icon="chevron"></i></span></summary>
+  <section class="arrangement" aria-label="工程编排总览">
+    <div class="arr-head"><h2>编排总览 <span id="arrSummary" class="arr-count"></span></h2>
+      <span class="arr-length">预计时长 <b id="estimatedDuration">0:00</b></span></div>
+    <div class="arr-viewport"><div class="arr-scale"><div id="timeRuler" class="ruler" aria-hidden="true"></div>
+      <div id="timeClips" class="time-clips" role="toolbar" aria-label="时间轨，方向键浏览，回车定位"></div></div></div>
+    <div class="arr-foot"><span class="arr-readout" id="arrReadout"></span>
+      <div class="arr-zoom" role="group" aria-label="时间轨缩放">
+        <button type="button" data-zoom="out" title="缩小时间轨" aria-label="缩小时间轨">−</button>
+        <button type="button" data-zoom="fit" title="显示完整时间轨" aria-label="显示完整时间轨">全览</button>
+        <button type="button" data-zoom="in" title="放大时间轨" aria-label="放大时间轨">＋</button>
+      </div>
+    </div>
+  </section>
+  </details>
+  <div class="desk">
+    <section class="editor-panel">
+      <div class="panel-heading"><h2>分段脚本 <span class="count" id="segmentCount">0</span></h2><div class="tools"><button id="batchMode" aria-label="批量编辑段落" aria-pressed="false"><i data-icon="checklist"></i><span>多选</span></button><button id="undoBtn" title="撤销（Ctrl+Z）" aria-label="撤销"><i data-icon="undo"></i></button><button id="redoBtn" title="重做（Ctrl+Shift+Z）" aria-label="重做"><i data-icon="redo"></i></button></div></div>
+      <div class="list-tools"><label class="search"><i data-icon="search"></i><input id="segmentSearch" type="search" placeholder="查找正文、标题或说话人" aria-label="查找段落"><kbd>Ctrl F</kbd></label>
+      <details id="insertMenu" class="insert-menu"><summary>插入素材 <i data-icon="chevron"></i></summary><div><button id="addSilenceBtn">静音</button><button id="addBeepBtn">提示音</button><button id="addMusicBtn">音乐</button></div></details></div>
+      <div class="batch-toolbar" id="batchToolbar"><span id="batchSelectionText">未选择段落</span><button id="selectAllSegmentsBtn">全选</button><button id="invertSegmentsBtn">反选</button><button id="clearSegmentSelectionBtn">清除</button><button id="batchEnableBtn">启用</button><button id="batchDisableBtn">停用</button><button id="batchApplyRecommendedBtn">应用推荐角色</button><button id="batchMoveTopBtn">移到顶部</button><button id="batchMoveBottomBtn">移到底部</button><button class="delete" id="batchDeleteBtn">删除</button></div>
+      <div id="segmentsContainer" class="segments"></div>
+      <div class="empty hidden" id="emptyState"><h3>尚无段落</h3><p>在上方编稿，或打开双语示例试着编辑。</p><div><button id="openDemo">打开双语示例</button><button id="emptyAddBtn">添加空白段</button></div></div>
+      <div class="empty hidden" id="searchEmpty"><p>没有匹配的段落</p><button id="clearSearch">清除搜索</button></div>
+
+
+    </section>
+    <aside class="inspector"><div class="panel-heading"><h2><i data-icon="sliders"></i>段落参数</h2><span id="inspectorIndex" class="mono"></span></div><div id="inspectorContent"></div></aside>
+  </div>
+</main>
+<footer class="transport mix-transport" aria-label="试听与导出">
+  <section class="deck" aria-label="试听播放器">
+    <button id="transportPlay" class="deck-play" type="button" title="播放试听" aria-label="播放试听" disabled><i data-icon="play"></i></button>
+    <div class="deck-track">
+      <div class="deck-meta"><strong id="playerTitle">试听播放器</strong><span class="deck-clock"><span id="transportElapsed">0:00.0</span><span aria-hidden="true"> / </span><span id="transportDuration">0:00.0</span></span></div>
+      <input id="transportSeek" class="deck-seek" type="range" min="0" max="1" step="0.1" value="0" aria-label="试听播放位置" disabled>
+    </div>
+    <div class="deck-tools">
+      <button id="stopAudioBtn" type="button" title="停止试听" aria-label="停止试听" disabled><i data-icon="stop"></i></button>
+      <details id="transportOptions" class="deck-options">
+        <summary title="播放设置" aria-label="播放设置"><i data-icon="sliders"></i></summary>
+        <div class="deck-options-panel">
+          <label class="deck-volume" for="transportVolume">播放音量 <output id="transportVolumeValue">100%</output></label>
+          <input id="transportVolume" type="range" min="0" max="100" step="1" value="100">
+          <label for="transportRate">播放速度</label>
+          <select id="transportRate"><option value="0.5">0.5×</option><option value="0.75">0.75×</option><option value="1" selected>1×</option><option value="1.25">1.25×</option><option value="1.5">1.5×</option><option value="2">2×</option></select>
+          <a id="transportDownload" hidden>保存试听音频</a>
+        </div>
+      </details>
+    </div>
+    <audio id="audioPlayer" preload="metadata"></audio>
+  </section>
+  <div class="render-status"><div class="progress-lines"><span id="progressText">就绪</span><span id="etaText"></span></div><div class="progress-track"><div id="progressFill"></div></div></div>
+  <div class="render-actions"><button class="danger hidden" id="cancelRenderBtn">取消任务</button><button id="previewAllBtn"><i data-icon="play"></i>完整预览</button><button class="primary" id="renderAllBtn"><i data-icon="export"></i>合成并导出</button></div>
+</footer></div>
+<dialog id="settingsDialog"><div class="dialog-card wide"><div class="dialog-header"><h2 id="settingsHeading">工程管理</h2><button id="closeSettings" aria-label="关闭">×</button></div><div class="ribbon-panels">
+      <div class="ribbon-panel active" data-panel="project">
+        <label>切换工程<select id="projectSwitch"></select></label>
+        <div class="ribbon-group compact-actions"><button class="primary" id="newProjectBtn">新建工程</button><button id="openProjectBtn">打开</button><button id="saveProjectBtn">保存</button></div>
+        <div class="ribbon-group grow"><label>工程名称<input id="projectName" maxlength="80"></label><label>导出文件名<input id="outputName" maxlength="80"></label></div>
+        
+      </div>
+
+      <div class="ribbon-panel" data-panel="voice">
+        <label class="engine-choice">本工程合成模式<select id="speechMode"><option value="online">在线自然语音 · Microsoft Edge</option><option value="offline">离线校听 · 普通话 / 英语机械音色</option></select></label>
+        <div class="ribbon-group compact-actions"><button class="primary" id="refreshVoicesBtn">刷新在线声音</button><span class="status-dot" id="connectionDot"></span><span class="ribbon-hint" id="voiceConnectHint">自动获取微软当前可用声音</span></div>
+        <div class="ribbon-group grow">
+          <label>本工程默认角色组<select id="activeVoiceGroup"></select></label>
+          <button id="manageVoiceGroupsBtn">管理角色组</button>
+          <button class="voice-choice ribbon-voice" id="defaultVoiceBtn"><span id="defaultVoiceText">请先加载声音</span><b>选择默认角色</b></button>
+          <button id="previewDefaultVoiceBtn">▶ 试听默认角色</button>
+          <button id="autoAssignVoicesBtn">智能匹配全部语音段</button>
+        </div>
+        <div class="ribbon-group"><span class="voice-summary" id="voiceSummary">尚未加载声音</span></div>
+      </div>
+
+      <div class="ribbon-panel" data-panel="media">
+        <div class="ribbon-group compact-actions"><button class="primary" id="openCueLibraryBtn">提示音库</button><button id="openMusicLibraryBtn">音乐库</button></div>
+        <div class="ribbon-group"><button id="uploadCueBtn">上传提示音</button><button id="uploadMusicBtn">上传音乐</button></div>
+        <div class="ribbon-group grow"><span class="ribbon-hint">上传后的提示音和音乐会保存在便携目录的 UserData 中，可重复使用，也可随时清除。</span></div>
+      </div>
+
+      <div class="ribbon-panel" data-panel="import">
+        <div class="ribbon-group compact-actions"><button class="primary" id="smartImportBtn">智能粘贴 / 对话导入</button><button id="documentImportBtn">导入 DOC/DOCX/TXT</button><button id="bulkImportBtn">普通粘贴</button><button id="examPresetBtn">考试模板</button></div>
+        <div class="ribbon-group grow"><span class="ribbon-hint">智能识别 M:/W:/旁白:/人物名，自动分角色并保持同一人物声音一致；普通长文仍可按指定段数均衡拆分。</span></div>
+      </div>
+
+      <div class="ribbon-panel output-panel" data-panel="output">
+        <div class="output-block">
+          <label>清晰度<select id="speechQuality"><option value="standard">标准 · 24kHz/48kbps</option><option value="high">高清 · 24kHz/96kbps</option><option value="ultra" selected>极清 · 24kHz/160kbps</option><option value="master">母带 · 48kHz/192kbps（兼容时）</option></select></label>
+          <label>并行<select id="synthesisConcurrency"><option value="1">1 路（最稳）</option><option value="2">2 路</option><option value="3" selected>3 路（推荐）</option><option value="4">4 路</option><option value="5">5 路（高速）</option></select></label>
+        </div>
+        <div class="output-block">
+          <label>格式<select id="outputFormat"><option value="mp3">MP3</option><option value="wav">WAV 无损</option></select></label>
+          <label>码率<select id="mp3Bitrate"><option value="128">128 kbps</option><option value="192">192 kbps</option><option value="256">256 kbps</option><option value="320">320 kbps</option></select></label>
+        </div>
+        <div class="output-block output-silence">
+          <label>开头静音<input id="leadingSilence" type="number" min="0" max="30000" step="100"><span>ms</span></label>
+          <label>结尾静音<input id="trailingSilence" type="number" min="0" max="30000" step="100"><span>ms</span></label>
+        </div>
+        <div class="output-block export-directory-group"><div><span class="field-caption">导出目录</span><strong id="exportDirectoryLabel">未选择，将弹出保存下载</strong></div><button type="button" class="primary" id="chooseExportDirBtn">选择目录</button><button type="button" id="clearExportDirBtn">清除</button></div>
+        <div class="output-performance-note"><div class="performance-copy"><strong>高速渲染</strong><span>长文本智能分块 · 共享并发队列 · 语音段/整工程双层缓存 · 二次预览与导出优先秒开</span></div><label class="check-row normalize-row"><input id="normalizeAudio" type="checkbox">统一响度</label></div>
+      </div>
+    </div>
+</div></dialog>
+  <input id="projectFileInput" type="file" accept=".json,.mvsproj,application/json" multiple hidden>
+  <input id="documentFileInput" type="file" accept=".txt,.doc,.docx,text/plain,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document" hidden>
+  <input id="mediaFileInput" type="file" accept="audio/*,.mp3,.wav,.m4a,.aac,.ogg,.flac,.wma" hidden>
+
+  <dialog id="voiceDialog"><form method="dialog" class="dialog-card voice-dialog-card">
+    <div class="dialog-header"><div><h2>选择朗读角色</h2><p id="voiceDialogSubtitle">默认先显示当前角色组，可切换到全体角色。</p></div><button value="cancel" aria-label="关闭" class="icon-button">×</button></div>
+    <div class="audition-context"><blockquote id="auditionLine" title="角色试听使用这段文字" hidden></blockquote><span id="auditionStatus" role="status"></span></div>
+    <div class="voice-searchbar"><label class="picker-search"><i data-icon="search"></i><input id="voicePickerSearch" aria-label="查找朗读角色" type="search" placeholder="搜索角色名、语言或国家，如「晓晓」「日本」"></label></div>
+    <div id="accentFilters" class="accent-filters" role="group" aria-label="常用发音"></div>
+    <details id="advancedVoiceFilters"><summary>更多筛选<span id="voiceFilterSummary"></span></summary>
+    <div class="voice-picker-tools"><label>语言<select id="voicePickerLanguage"><option value="all">全部语言</option><option value="zh">中文</option><option value="en">英语</option><option value="other">其他语言</option><option value="zh-en">中文与英语</option></select></label><label>大区<select id="voicePickerLocale"><option value="all">全部大区</option></select></label><label>声音<select id="voicePickerGender"><option value="all">不限性别</option><option value="Female">女声</option><option value="Male">男声</option></select></label></div></details>
+    <div class="voice-quick" aria-label="角色范围" role="group">
+      <button type="button" data-voice-scope="all">全部角色</button>
+      <button type="button" data-voice-scope="favorite">我的收藏</button>
+      <button type="button" data-voice-scope="recent">最近使用</button>
+      <select id="voicePickerScope" aria-label="切换角色组"></select>
+    </div>
+    <div class="voice-picker-count" id="voicePickerCount">0 个结果</div><div class="voice-list" id="voicePickerList"></div>
+    <div class="dialog-actions"><label id="speakerScopeWrap" class="check-row" hidden><input id="applySpeakerScope" type="checkbox"><span id="speakerScopeLabel"></span></label><button value="cancel">关闭</button></div>
+  </form></dialog>
+
+  <dialog id="voiceGroupsDialog"><form method="dialog" class="dialog-card wide">
+    <div class="dialog-header"><div><h2>角色配置主题组</h2><p>建立“四六级女声”“英美男声”“粤语角色”等多个自定义组。</p></div><button value="cancel" aria-label="关闭" class="icon-button">×</button></div>
+    <div class="group-create"><input id="newVoiceGroupName" maxlength="30" placeholder="新角色组名称"><button type="button" class="primary" id="createVoiceGroupBtn">新建角色组</button></div>
+    <div id="voiceGroupsList" class="group-list"></div>
+    <div class="dialog-actions"><button value="cancel">完成</button></div>
+  </form></dialog>
+
+  <dialog id="mediaLibraryDialog"><form method="dialog" class="dialog-card wide">
+    <div class="dialog-header"><div><h2 id="mediaLibraryTitle">素材库</h2><p>素材持久保存在便携目录，可加入工程、试听或删除。</p></div><button value="cancel" aria-label="关闭" class="icon-button">×</button></div>
+    <div class="media-library-toolbar"><button type="button" class="primary" id="mediaLibraryUploadBtn">上传素材</button><span id="mediaLibraryCount"></span></div>
+    <div id="mediaLibraryList" class="media-library-list"></div>
+    <div class="dialog-actions"><button value="cancel">关闭</button></div>
+  </form></dialog>
+
+  <dialog id="documentDialog"><form method="dialog" class="dialog-card wide">
+    <div class="dialog-header"><div><h2>导入文档并自动分段</h2><p>支持 DOC、DOCX、TXT。先解析文字，再按指定段数均衡拆分。</p></div><button value="cancel" aria-label="关闭" class="icon-button">×</button></div>
+    <div class="document-meta" id="documentMeta">尚未选择文档</div>
+    <textarea id="documentPreview" rows="12" placeholder="解析后的文字将在这里显示，可手动修正。"></textarea>
+    <div class="dialog-grid"><label><span>划分语音段数量</span><input id="documentSegmentCount" type="number" value="10" min="1" max="200"></label><label><span>段后停顿 ms</span><input id="documentPause" type="number" value="800" min="0" max="30000" step="100"></label><label class="check-row"><input id="documentReplaceExisting" type="checkbox">替换当前全部段落</label></div>
+    <div class="dialog-actions"><button value="cancel">取消</button><button type="button" id="documentSmartImportBtn">智能识别角色…</button><button type="button" class="primary" id="confirmDocumentImportBtn">按数量生成语音段</button></div>
+  </form></dialog>
+
+  <dialog id="bulkDialog"><form method="dialog" class="dialog-card wide">
+    <div class="dialog-header"><div><h2>批量导入文字</h2><p>按段落、每行、句子或自定义分隔符拆分。</p></div><button value="cancel" aria-label="关闭" class="icon-button">×</button></div>
+    <textarea id="bulkText" rows="14" placeholder="粘贴听力材料……"></textarea>
+    <div class="dialog-grid"><label><span>拆分方式</span><select id="splitMode"><option value="paragraph">按空行</option><option value="line">每行一段</option><option value="sentence">按句号/问号</option><option value="custom">自定义分隔符</option></select></label><label id="customDelimiterWrap" class="hidden"><span>分隔符</span><input id="customDelimiter" value="---"></label><label><span>段后停顿 ms</span><input id="bulkPause" type="number" value="800" min="0" max="30000" step="100"></label><label class="check-row"><input id="replaceExisting" type="checkbox">替换当前全部段落</label></div>
+    <div class="dialog-actions"><button value="cancel">取消</button><button type="button" class="primary" id="confirmBulkBtn">导入</button></div>
+  </form></dialog>
+
+  <dialog id="smartImportDialog"><form method="dialog" class="dialog-card wide smart-import-card">
+    <div class="dialog-header"><div><h2>智能脚本与多角色对话导入</h2><p>粘贴整篇听力稿，自动识别旁白、男女声、M/W、Speaker A/B 和人物名。</p></div><button value="cancel" aria-label="关闭" class="icon-button">×</button></div>
+    <textarea id="smartImportText" rows="13" placeholder="示例：
+Narrator: Now listen to the conversation.
+W: Excuse me, could you help me?
+M: Of course.
+
+Alice: Hello, Bob.
+Bob: Hi, Alice."></textarea>
+    <div class="smart-import-options">
+      <label><span>识别模式</span><select id="smartImportMode"><option value="smart">智能识别（推荐）</option><option value="tagged">带标签对话</option><option value="alternate">无标签男女声交替</option><option value="paragraph">按空行分段</option><option value="line">每行一段</option></select></label>
+      <label><span>英语口音</span><select id="smartImportAccent"><option value="auto">自动 / 跟随默认角色</option><option value="us">英语美国</option><option value="gb">英语英国</option></select></label>
+      <label><span>停顿风格</span><select id="smartImportPause"><option value="exam">考试听力（推荐）</option><option value="primary">清晰课堂</option><option value="compact">紧凑对话</option><option value="none">不自动停顿</option></select></label>
+      <label><span>导入位置</span><select id="smartImportPosition"><option value="append">追加到当前脚本</option><option value="replace">替换当前脚本</option></select></label>
+      <label class="check-row"><input id="smartImportSkipNumbers" type="checkbox" checked>忽略纯题号行</label>
+    </div>
+    <div class="smart-import-summary" id="smartImportSummary">尚未分析</div>
+    <div class="smart-import-preview" id="smartImportPreview"><div class="empty-mini">输入脚本后点击“分析预览”。</div></div>
+    <div class="dialog-actions"><button value="cancel">取消</button><button type="button" id="analyzeSmartImportBtn">分析预览</button><button type="button" class="primary" id="confirmSmartImportBtn">导入工程</button></div>
+  </form></dialog>
+
+  <dialog id="presetDialog"><form method="dialog" class="dialog-card">
+    <div class="dialog-header"><div><h2>听力考试模板</h2><p>快速生成开场、试音、题组提示与收尾。</p></div><button value="cancel" aria-label="关闭" class="icon-button">×</button></div>
+    <label><span>考试类型</span><select id="examType"><option value="cet4">大学英语四级风格</option><option value="cet6">大学英语六级风格</option><option value="school">校内英语听力</option><option value="custom">简洁通用模板</option></select></label><label><span>题组数量</span><input id="sectionCount" type="number" value="3" min="1" max="20"></label><label><span>每题组播放次数</span><select id="sectionRepeat"><option value="1">1 次</option><option value="2" selected>2 次</option></select></label><label class="check-row"><input id="includeBeep" type="checkbox" checked>题组前加入双响提示音</label>
+    <div class="dialog-actions"><button value="cancel">取消</button><button type="button" class="primary" id="confirmPresetBtn">插入模板</button></div>
+  </form></dialog>
+
+  <dialog id="helpDialog"><form method="dialog" class="dialog-card wide help-content"><div class="dialog-header"><div><h2>使用说明</h2><p>声序 · 语音合成工作台 3.5</p></div><button value="cancel" aria-label="关闭" class="icon-button">×</button></div><div id="helpBody"></div><div class="dialog-actions"><button value="cancel" class="primary">知道了</button></div></form></dialog>
+
+  <div class="toast-stack" id="toastStack" aria-live="polite"></div>
+  <script src="app.js"></script>
+</body>
+</html>
