@@ -371,7 +371,7 @@ function draftRate() {
 }
 function buildSegments({ pace = draft().pace, mode = result?.kind || "dialogue", repeatBlocks = draft().repeat !== false, rate = draftRate() } = {}) {
   const voices = Object.fromEntries(draftCast.map((entry) => [entry.name, entry.voice]));
-  return withReadableVoices(unitsToSegments(units, { pace, mode, voices, repeatBlocks, rate }), voices);
+  return withReadableVoices(unitsToSegments(units, { pace, mode, voices, repeatBlocks, rate, pitch: Number(project().settings.pitch) || 0, volume: Number(project().settings.volume) || 0 }), voices);
 }
 
 // An English voice cannot read Chinese. Chinese lines in an English script (the Chinese instructions of a

@@ -6,26 +6,38 @@ import { project, castEntry, addSpeaker, NARRATOR, newLine } from "./store.js";
 const STANDARD_LABELS = { male: "男声", female: "女声", narrator: NARRATOR, "speaker-a": "角色 A", "speaker-b": "角色 B" };
 
 /**
- * Which speaker should say the line after `index`? Decided by the lines around it, so one script can mix
- * read passages and dialogues:
- * - a passage (the same voice for the previous lines of this section) keeps its reader;
- * - a dialogue (two or more people talking in this section) alternates;
- * - with nothing to go on, the script's default ("听力对话" alternates, so a narrator's "Text 1" is followed
- *   by the speakers; "文章朗读" keeps the voice).
- * A section ends at a pause, cue or music, as sections in a listening test do.
+ * The writing mode of a line: "reading" (a paragraph of a passage) or "dialogue" (a turn in a conversation).
+ * Lines remember it (`flow`), so one script can mix passages and dialogues freely; lines from older
+ * projects are judged from the lines around them, then from the script's default.
  */
-export function nextSpeaker(index, target = project()) {
-  const segments = target.segments;
-  const current = segments[index];
-  const speaker = current?.type === "speech" ? current.speaker : lastSpeakerBefore(index, target);
-  if (!speaker) return target.cast[0]?.name || NARRATOR;
-  const flow = lineFlow(index, target);
-  if (flow === "reading") return speaker;
-  if (flow !== "dialogue" && target.settings.scriptMode === "reading") return speaker;
-  return otherTalker(index, speaker, target);
+export function segmentFlow(index, target = project()) {
+  const segment = target.segments[index];
+  if (!segment || segment.type !== "speech") return "";
+  if (segment.flow === "reading" || segment.flow === "dialogue") return segment.flow;
+  return lineFlow(index, target) || (target.settings.scriptMode === "reading" ? "reading" : "dialogue");
 }
 
-/** "reading", "dialogue" or "" (cannot tell) for the line at `index`, from the lines before it in its section. */
+/**
+ * Who says a new line written after `index` in `mode`:
+ * - reading: the reader of the passage being written (or of the last passage), else the narrator;
+ * - dialogue: the other speaker of the conversation under way, else the first speaker of the cast.
+ */
+export function nextSpeaker(index, target = project(), mode = segmentFlow(index, target) || target.settings.scriptMode) {
+  const segments = target.segments;
+  let at = index;
+  while (at >= 0 && segments[at]?.type !== "speech") at -= 1;
+  const last = segments[at];
+  const lastFlow = at >= 0 ? segmentFlow(at, target) : "";
+  if (mode === "reading") {
+    if (last && lastFlow === "reading") return last.speaker;
+    for (let i = at - 1; i >= 0; i -= 1) if (segments[i].type === "speech" && segmentFlow(i, target) === "reading") return segments[i].speaker;
+    return NARRATOR;
+  }
+  if (last && lastFlow === "dialogue" && last.speaker !== NARRATOR) return otherTalker(at, last.speaker, target);
+  return firstTalker(target);
+}
+
+/** "reading", "dialogue" or "" (cannot tell): a guess from the lines before it, for lines that do not say. */
 export function lineFlow(index, target = project()) {
   const segments = target.segments;
   const current = segments[index];
@@ -45,18 +57,15 @@ export function lineFlow(index, target = project()) {
   return before[0] === current.speaker ? "reading" : "";
 }
 
-/** Is the line after `index` a passage paragraph (longer pause) rather than a dialogue turn? */
-export function continuesReading(index, target = project()) {
-  const flow = lineFlow(index, target);
-  return flow === "reading" || (flow !== "dialogue" && target.settings.scriptMode === "reading");
-}
-
 function looksLikeParagraph(text) {
   const value = String(text || "").trim();
   const sentences = (value.match(/[.!?。！？](\s|$)/g) || []).length;
   return value.length >= 80 || (sentences >= 2 && value.length >= 40);
 }
 
+function firstTalker(target) {
+  return target.cast.find((entry) => entry.name !== NARRATOR)?.name || "女声";
+}
 function otherTalker(index, speaker, target) {
   const segments = target.segments;
   for (let i = index - 1; i >= 0; i -= 1) {
@@ -64,19 +73,26 @@ function otherTalker(index, speaker, target) {
     if (segment.type === "speech" && segment.speaker && segment.speaker !== speaker && segment.speaker !== NARRATOR) return segment.speaker;
   }
   const talkers = target.cast.filter((entry) => entry.name !== NARRATOR);
-  const pool = talkers.length >= 2 ? talkers : target.cast;
-  const at = pool.findIndex((entry) => entry.name === speaker);
-  return pool[(at + 1) % pool.length]?.name || speaker;
+  if (talkers.length < 2) return speaker === "男声" ? "女声" : "男声";
+  const at = talkers.findIndex((entry) => entry.name === speaker);
+  return talkers[(at + 1) % talkers.length]?.name || speaker;
 }
 export function lastSpeakerBefore(index, target = project()) {
   for (let i = index; i >= 0; i -= 1) if (target.segments[i]?.type === "speech") return target.segments[i].speaker;
   return "";
 }
 
-/** A new line; `reading` (a passage rather than a dialogue turn) gets the longer pause between paragraphs. */
-export function makeLine(speaker, text = "", target = project(), { reading = target.settings.scriptMode === "reading" } = {}) {
+/** A new line in `flow`; a passage paragraph gets the longer pause between paragraphs. */
+export function makeLine(speaker, text = "", target = project(), { flow = target.settings.scriptMode === "reading" ? "reading" : "dialogue" } = {}) {
   const entry = castEntry(speaker, target) || addSpeaker(speaker, { texts: [text], target });
-  return newLine({ speaker: entry.name, voice: entry.voice, text, rate: Number(target.settings.rate) || 0, pauseAfter: speaker === NARRATOR || reading ? 900 : 650 });
+  const tone = lineDefaults(target);
+  return newLine({ speaker: entry.name, voice: entry.voice, text, flow, ...tone, pauseAfter: speaker === NARRATOR || flow === "reading" ? 900 : 650 });
+}
+
+/** The script's default speed, pitch and volume for new lines. */
+export function lineDefaults(target = project()) {
+  const settings = target.settings;
+  return { rate: Number(settings.rate) || 0, pitch: Number(settings.pitch) || 0, volume: Number(settings.volume) || 0 };
 }
 
 /** Recognise a typed prefix such as "W: " or "Tom: " at the start of a line. */
@@ -114,7 +130,7 @@ export function setCueFactory(factory) { cueFactory = { ...cueFactory, ...factor
 export const segmentOrigin = new WeakMap();
 
 /** Build segments from recognised units using a pacing preset. `voices` maps speaker → voice. */
-export function unitsToSegments(units, { pace = "natural", mode = "dialogue", voices = {}, repeatBlocks = true, rate = 0 } = {}) {
+export function unitsToSegments(units, { pace = "natural", mode = "dialogue", voices = {}, repeatBlocks = true, rate = 0, pitch = 0, volume = 0 } = {}) {
   const out = [];
   let block = [];
   units.forEach((unit, index) => {
@@ -133,7 +149,7 @@ export function unitsToSegments(units, { pace = "natural", mode = "dialogue", vo
     if (unit.role === "question") pauseAfter = Math.max(pauseAfter, 10000);
     if (blockEnd && next && pace !== "answer" && pace !== "shadow") pauseAfter = Math.max(pauseAfter, 1500);
     if (blockEnd && unit.blockGap) pauseAfter = Math.max(pauseAfter, unit.blockGap);
-    const segment = newLine({ speaker: unit.speaker, voice: voices[unit.speaker] || "", text: unit.text, pauseAfter, repeat, rate, title: "" });
+    const segment = newLine({ speaker: unit.speaker, voice: voices[unit.speaker] || "", text: unit.text, pauseAfter, repeat, rate, pitch, volume, flow: mode === "reading" ? "reading" : "dialogue", title: "" });
     segmentOrigin.set(segment, { key: unit.key, pass: 0 });
     out.push(segment);
     if (repeatBlocks && unit.repeatBlock > 1) block.push(segment);

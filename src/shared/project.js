@@ -16,6 +16,8 @@ export const DEFAULT_SETTINGS = Object.freeze({
   sampleRate: 0,
   scriptMode: "dialogue",
   rate: 0,
+  pitch: 0,
+  volume: 0,
   accent: "us",
   backgroundMusic: null,
 });
@@ -106,13 +108,15 @@ export function migrateProject(input) {
   settings.speechQuality = ["standard", "high", "ultra", "master"].includes(settings.speechQuality) ? settings.speechQuality : DEFAULT_SETTINGS.speechQuality;
   settings.synthesisConcurrency = Math.max(1, Math.min(6, Number(settings.synthesisConcurrency) || 4));
   settings.scriptMode = settings.scriptMode === "reading" ? "reading" : "dialogue";
-  settings.accent = settings.accent === "gb" ? "gb" : "us";
+  settings.accent = ["gb", "zh"].includes(settings.accent) ? settings.accent : "us";
   settings.rate = Math.max(-50, Math.min(50, Math.round(Number(settings.rate) || 0)));
+  settings.pitch = Math.max(-30, Math.min(30, Math.round(Number(settings.pitch) || 0)));
+  settings.volume = Math.max(-50, Math.min(50, Math.round(Number(settings.volume) || 0)));
   settings.backgroundMusic = normalizeBed(settings.backgroundMusic);
   settings.sampleRate = Number(settings.sampleRate) === 48000 || (!Number(settings.sampleRate) && settings.speechQuality === "master") ? 48000 : 0;
   const segments = Array.isArray(input.segments) ? input.segments.map((segment) => {
     const type = ["speech", "silence", "beep", "music"].includes(segment.type) ? segment.type : "speech";
-    if (type === "speech") return createSpeech({ ...segment, id: segment.id || uid(), type });
+    if (type === "speech") return createSpeech({ ...segment, id: segment.id || uid(), type, flow: ["reading", "dialogue"].includes(segment.flow) ? segment.flow : undefined });
     if (type === "silence") return createSilence({ ...segment, id: segment.id || uid(), type });
     if (type === "music") return createMusic({ ...segment, id: segment.id || uid(), type });
     return createBeep({ ...segment, id: segment.id || uid(), type });

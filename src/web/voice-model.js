@@ -124,8 +124,8 @@ export function languageOf(texts) {
 export function suggestVoice({ label = "", language = "en", accent = "us", used = new Set(), gender = "" } = {}) {
   const want = gender || guessGender(label);
   const pools = [];
-  if (language === "zh") pools.push(RECOMMENDED.zh);
-  else if (language === "en") pools.push(accent === "gb" ? RECOMMENDED["en-gb"] : RECOMMENDED["en-us"], accent === "gb" ? RECOMMENDED["en-us"] : RECOMMENDED["en-gb"]);
+  if (language === "zh" || accent === "zh") pools.push(RECOMMENDED.zh);
+  if (language === "en" || (accent === "zh" && language !== "zh")) pools.push(accent === "gb" ? RECOMMENDED["en-gb"] : RECOMMENDED["en-us"], accent === "gb" ? RECOMMENDED["en-us"] : RECOMMENDED["en-gb"]);
   let order = want === "narrator" ? ["narrator", "Female", "Male"] : want === "Male" ? ["Male"] : want === "Female" ? ["Female"] : ["Female", "Male"];
   // Without a hint from the label, contrast with the speakers already cast.
   if (!want && used.size) {
@@ -142,7 +142,7 @@ export function suggestVoice({ label = "", language = "en", accent = "us", used 
   // Other languages: first matching voice.
   const prefix = language === "ja" ? "ja-" : language === "ko" ? "ko-" : "";
   const match = voices.find((voice) => prefix && voice.locale?.startsWith(prefix) && !used.has(voice.shortName) && (!want || want === "narrator" || voice.gender === want));
-  return match?.shortName || (language === "zh" ? "zh-CN-XiaoxiaoNeural" : accent === "gb" ? "en-GB-SoniaNeural" : "en-US-JennyNeural");
+  return match?.shortName || (language === "zh" || accent === "zh" ? "zh-CN-XiaoxiaoNeural" : accent === "gb" ? "en-GB-SoniaNeural" : "en-US-JennyNeural");
 }
 
 export function defaultAuditionText(voice) {

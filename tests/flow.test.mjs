@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { nextSpeaker, lineFlow, continuesReading } from "../src/web/ops.js";
+import { nextSpeaker, lineFlow, segmentFlow, makeLine } from "../src/web/ops.js";
 import { newProject, createSpeech, createSilence, migrateProject } from "../src/shared/project.js";
 
 const NARRATOR = "旁白";
@@ -26,7 +26,7 @@ test("a narrated passage keeps its reader inside a dialogue script", () => {
   const target = script([["女声"], ["男声"], "|", [NARRATOR, passage]]);
   assert.equal(lineFlow(last(target), target), "reading");
   assert.equal(nextSpeaker(last(target), target), NARRATOR);
-  assert.ok(continuesReading(last(target), target));
+  assert.equal(segmentFlow(last(target), target), "reading");
 });
 
 test("a narrator's short intro is followed by the speakers in a dialogue script", () => {
@@ -52,4 +52,29 @@ test("the script's default speed is kept and clamped", () => {
   assert.equal(migrateProject({ settings: { rate: -20 }, segments: [] }).settings.rate, -20);
   assert.equal(migrateProject({ settings: { rate: 400 }, segments: [] }).settings.rate, 50);
   assert.equal(migrateProject({ segments: [] }).settings.rate, 0);
+});
+
+test("lines remember their writing mode, and the chosen mode decides who says the next line", () => {
+  const target = script([["女声"], ["男声"]]);
+  target.segments.forEach((segment) => { segment.flow = "dialogue"; });
+  // Switching to reading after a dialogue starts a passage read by the narrator…
+  assert.equal(nextSpeaker(last(target), target, "reading"), NARRATOR);
+  const paragraph = makeLine(NARRATOR, "", target, { flow: "reading" });
+  assert.equal(paragraph.flow, "reading");
+  assert.equal(paragraph.pauseAfter, 900);
+  target.segments.push(paragraph);
+  // …which goes on with the same reader, and switching back opens a dialogue with the first speaker.
+  assert.equal(nextSpeaker(last(target), target), NARRATOR);
+  assert.equal(nextSpeaker(last(target), target, "dialogue"), "女声");
+  // A passage read by someone other than the narrator keeps that reader.
+  const reader = script([["男声", "A long time ago, there was a small village by the sea."]], "reading");
+  reader.segments[0].flow = "reading";
+  assert.equal(nextSpeaker(0, reader, "reading"), "男声");
+});
+
+test("new lines take the script's default speed, pitch and volume", () => {
+  const target = script([["女声"]]);
+  Object.assign(target.settings, { rate: -20, pitch: 10, volume: -15 });
+  const line = makeLine("男声", "", target, { flow: "dialogue" });
+  assert.deepEqual([line.rate, line.pitch, line.volume, line.flow, line.pauseAfter], [-20, 10, -15, "dialogue", 650]);
 });

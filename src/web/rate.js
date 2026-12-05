@@ -1,7 +1,7 @@
-// One speech-rate control used everywhere: a line, several lines, a role, the whole script.
-// Common presets as buttons, an exact number box (%), and the slider for fine dragging.
+// The toolbar 语速 dialog: speed, pitch and volume for the whole script, one role or the selected lines.
 import { $, el, toast, wireDialog } from "./dom.js";
 import { project, commit, castInfo, tab } from "./store.js";
+import { RATE, PITCH, VOLUME, valueField } from "./fields.js";
 
 export const RATE_MIN = -50;
 export const RATE_MAX = 50;
@@ -19,73 +19,17 @@ export const formatRate = (value) => (value ? `${value > 0 ? "+" : ""}${value}%`
 /** "-20% · 0.8 倍速" — teachers think in both. */
 export const describeRate = (value) => (value ? `${formatRate(value)} · ${(1 + value / 100).toFixed(2).replace(/0$/, "").replace(/\.$/, "")} 倍速` : "正常语速");
 
-/**
- * @param {object} options
- * @param {string} options.label
- * @param {number} options.value       current rate (%), ignored when `mixed`
- * @param {boolean} [options.mixed]    the lines have different rates
- * @param {(value:number, live:boolean)=>void} options.onChange  live=true while dragging the slider
- * @param {string} [options.name]      data-focus name, so other UI can jump here
- * @param {boolean} [options.compact]  no slider (menus, narrow places)
- */
-export function rateControl({ label = "语速", value = 0, mixed = false, onChange, name = "rate", compact = false }) {
-  value = clampRate(value);
-  const output = el("output", { class: "rate-output" });
-  const chips = el("div", { class: "chips rate-presets", role: "group", "aria-label": `${label}预设` });
-  const number = el("input", { class: "rate-number", type: "number", min: RATE_MIN, max: RATE_MAX, step: 5, inputmode: "numeric", "data-focus": name, "aria-label": `${label}（百分比）`, title: "输入 -50 到 50 之间的数，回车确定；↑↓ 每次 5" });
-  const range = compact ? null : el("input", { type: "range", min: RATE_MIN, max: RATE_MAX, step: 1, "aria-label": `${label}滑块` });
-  const paint = () => {
-    output.textContent = mixed ? "多个值" : describeRate(value);
-    number.value = mixed ? "" : String(value);
-    number.placeholder = mixed ? "多个" : "";
-    if (range) range.value = mixed ? 0 : value;
-    for (const chip of chips.children) chip.setAttribute("aria-pressed", String(!mixed && Number(chip.dataset.value) === value));
-  };
-  const set = (next, live = false) => {
-    next = clampRate(next);
-    const changed = mixed || next !== value;
-    mixed = false;
-    value = next;
-    paint();
-    if (changed || !live) onChange(value, live);
-  };
-  for (const preset of RATE_PRESETS) chips.append(el("button", { class: "chip", type: "button", text: preset.label, title: preset.title, dataset: { value: preset.value }, onclick: () => set(preset.value) }));
-  number.addEventListener("change", () => { if (number.value.trim() !== "") set(number.value); else paint(); });
-  number.addEventListener("keydown", (event) => {
-    if (event.key === "Enter") { event.preventDefault(); number.dispatchEvent(new Event("change")); number.select(); }
-    if (event.key === "Escape") { paint(); }
-  });
-  // Typing "-15%" or "0.8" (a speed factor) works too.
-  number.addEventListener("paste", (event) => {
-    const text = event.clipboardData?.getData("text") || "";
-    const factor = /^\s*([01](?:\.\d+)?)\s*[x×倍]?\s*$/i.exec(text);
-    const percent = /^\s*([+-]?\d+)\s*%?\s*$/.exec(text);
-    if (factor && Number(factor[1]) > 0 && Number(factor[1]) <= 2) { event.preventDefault(); set(Math.round((Number(factor[1]) - 1) * 100)); }
-    else if (percent) { event.preventDefault(); set(percent[1]); }
-  });
-  if (range) {
-    range.addEventListener("input", () => set(range.value, true));
-    range.addEventListener("dblclick", () => set(0));
-  }
-  paint();
-  const field = el("label", { class: "rate-field" }, [number, el("span", { text: "%" })]);
-  return el("div", { class: `insp-row rate-control${compact ? " compact" : ""}` }, [
-    el("div", { class: "label" }, [el("span", { text: label }), output]),
-    chips,
-    el("div", { class: "rate-line" }, [field, range]),
-  ]);
-}
-
 // ---- the toolbar "语速" dialog: one place to set the whole script, a role, or the selected lines -------------
 let dialogCtx = null;
-let pending = 0;
+let pending = {}; // only what the user touched is applied
+const TONE = [["rate", "语速", RATE], ["pitch", "音调", PITCH], ["volume", "音量", VOLUME]];
 
 const speechLines = (target = project()) => target.segments.filter((segment) => segment.type === "speech");
 /** The rate shared by `lines`, or null when they differ. */
-function commonRate(lines) {
+function commonRate(lines, key = "rate") {
   if (!lines.length) return 0;
-  const first = Number(lines[0].rate) || 0;
-  return lines.every((segment) => (Number(segment.rate) || 0) === first) ? first : null;
+  const first = Number(lines[0][key]) || 0;
+  return lines.every((segment) => (Number(segment[key]) || 0) === first) ? first : null;
 }
 
 export function initRateDialog(context) {
@@ -118,7 +62,7 @@ export function openRateDialog(scope, speaker = "") {
   $("rateScope").querySelector(`[value="${pick}"]`).checked = true;
   renderRateDialog();
   $("rateDialog").showModal();
-  $("rateControlHost").querySelector(".rate-number")?.focus();
+  $("rateControlHost").querySelector(".num-box")?.focus();
 }
 
 function renderRateDialog() {
@@ -134,27 +78,32 @@ function renderRateDialog() {
   $("rateScope").querySelector('[value="speaker"]').disabled = !castInfo(target).length;
   const scope = $("rateScope").querySelector("input:checked").value;
   const lines = scopeLines(scope);
+  pending = {};
+  let differs = false;
+  $("rateControlHost").replaceChildren(...TONE.map(([key, label, spec]) => {
+    const shared = commonRate(lines, key);
+    if (shared == null && lines.length) differs = true;
+    return valueField({ label, name: `dialog-${key}`, spec, value: shared ?? (Number(target.settings[key]) || 0), mixed: shared == null && lines.length > 0, onChange: (value) => { pending[key] = value; } });
+  }));
   const shared = commonRate(lines);
-  {
-    pending = shared ?? (Number(target.settings.rate) || 0);
-    $("rateControlHost").replaceChildren(rateControl({ label: "语速", name: "dialog-rate", value: pending, mixed: shared == null && lines.length > 0, onChange: (value) => { pending = value; } }));
-  }
   $("rateAsDefault").closest("label").hidden = scope !== "all";
-  $("rateDialogNote").textContent = shared == null && lines.length ? "这些句子目前语速不一，应用后会统一。" : "";
+  $("rateDialogNote").textContent = differs ? "显示“多个”的项目各句不一样；只有改动过的项目会被统一。" : "";
 }
 
 function applyRate() {
   const scope = $("rateScope").querySelector("input:checked").value;
   const ids = new Set(scopeLines(scope).map((segment) => segment.id));
-  const value = clampRate(pending);
+  const changes = Object.entries(pending);
+  if (!changes.length) { $("rateDialog").close(); return; }
   const asDefault = scope === "all" && $("rateAsDefault").checked;
   commit((p) => {
-    for (const segment of p.segments) if (ids.has(segment.id)) segment.rate = value;
-    if (asDefault) p.settings.rate = value;
+    for (const segment of p.segments) if (ids.has(segment.id)) for (const [key, value] of changes) segment[key] = value;
+    if (asDefault) for (const [key, value] of changes) p.settings[key] = value;
   }, { kind: "structure" });
   $("rateDialog").close();
   const where = scope === "all" ? "全部台词" : scope === "selected" ? `所选 ${ids.size} 句` : `${$("rateSpeaker").value} 的 ${ids.size} 句`;
-  toast(`${where}的语速已设为 ${describeRate(value)}`, { detail: asDefault ? "以后新加的句子也会使用这个语速" : "", actions: [{ label: "撤销", run: () => dialogCtx.undo() }] });
+  const what = changes.map(([key, value]) => (key === "rate" ? `语速 ${describeRate(value)}` : key === "pitch" ? `音调 ${value ? `${value > 0 ? "+" : ""}${value} Hz` : "正常"}` : `音量 ${value ? `${value > 0 ? "+" : ""}${value}%` : "正常"}`)).join("，");
+  toast(`${where}：${what}`, { detail: asDefault ? "以后新加的句子也会使用这些设置" : "", actions: [{ label: "撤销", run: () => dialogCtx.undo() }] });
 }
 
 /** Toolbar button label: the script's rate when all lines agree. */

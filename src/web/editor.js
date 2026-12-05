@@ -1,7 +1,7 @@
 import { $, el, escapeHtml, fmtSeconds, openMenu, toast, autoGrow, confirmDialog } from "./dom.js";
 import { icon } from "./icons.js";
 import { state, tab, project, commit, castInfo, castEntry, speakerColor, addSpeaker, emit, NARRATOR } from "./store.js";
-import { nextSpeaker, continuesReading, makeLine, speakerPrefix, analyzeDraft, unitsToSegments, duplicateSegments, joinText } from "./ops.js";
+import { nextSpeaker, segmentFlow, lineDefaults, makeLine, speakerPrefix, analyzeDraft, unitsToSegments, duplicateSegments, joinText } from "./ops.js";
 import { describeAnalysis } from "../shared/script-analyzer.js";
 import { splitSpeechAt, matchesSegment } from "../shared/editing.js";
 import { BEEP_PRESETS } from "../shared/beeps.js";
@@ -43,6 +43,7 @@ export function renderScript() {
   let previous = null;
   let matches = 0;
   const seen = new Set();
+  computeFlows(target);
   target.segments.forEach((segment, index) => {
     let row = rows.get(segment.id);
     if (row && row.dataset.type !== segment.type) { row.remove(); row = null; }
@@ -94,8 +95,26 @@ function createRow(segment) {
   return row;
 }
 
+// Where a passage and a dialogue meet, the first line carries a small "朗读" / "对话" caption.
+let flowInfo = { flows: [], mixed: false };
+function computeFlows(target) {
+  const flows = target.segments.map((_, index) => segmentFlow(index, target));
+  flowInfo = { flows, mixed: flows.includes("reading") && flows.includes("dialogue") };
+}
+function paintFlow(row, segment, index, target) {
+  const flow = flowInfo.flows[index] ?? segmentFlow(index, target);
+  row.dataset.flow = flow || "";
+  let before = "";
+  for (let i = index - 1; i >= 0 && !before; i -= 1) before = target.segments[i].type === "speech" ? flowInfo.flows[i] ?? segmentFlow(i, target) : "";
+  const start = flowInfo.mixed && segment.type === "speech" && flow !== before;
+  row.classList.toggle("flow-start", start);
+  const gutter = row.querySelector(".num");
+  if (start) gutter.dataset.flowLabel = flow === "reading" ? "朗读段落" : "对话"; else delete gutter.dataset.flowLabel;
+}
+
 function updateRow(row, segment, index, target) {
   const current = tab();
+  paintFlow(row, segment, index, target);
   const number = String(index + 1);
   const label = row.querySelector(".num .n");
   if (label.textContent !== number) { label.textContent = number; row.querySelector(".sel-box").setAttribute("aria-label", `选择第 ${number} 句`); }
@@ -162,6 +181,7 @@ function paintSelected(row, id, current) {
 }
 export function renderSelection() {
   const current = tab();
+  syncWriteMode();
   for (const [id, row] of rows) {
     row.classList.toggle("current", current.ui.current === id);
     paintSelected(row, id, current);
@@ -346,7 +366,7 @@ function onPaste(event) {
   commit((p) => {
     const voices = {};
     for (const unit of units) voices[unit.speaker] = (castEntry(unit.speaker, p) || addSpeaker(unit.speaker, { texts: units.filter((u) => u.speaker === unit.speaker).map((u) => u.text), target: p })).voice;
-    const created = unitsToSegments(units, { mode: analysis.kind, voices, rate: Number(project().settings.rate) || 0 });
+    const created = unitsToSegments(units, { mode: analysis.kind, voices, ...lineDefaults(p) });
     const own = p.segments[index];
     if (!before.trim() && !after.trim()) {
       p.segments.splice(index, 1, ...created);
@@ -409,7 +429,7 @@ function onKeyDown(event) {
     event.preventDefault();
     if (caretStart === length) return insertAfter(index);
     if (caretStart === 0 && caretEnd === 0) {
-      commit((p) => { p.segments.splice(index, 0, makeLine(segment.speaker, "", p)); });
+      commit((p) => { p.segments.splice(index, 0, makeLine(segment.speaker, "", p, { flow: segmentFlow(index, p) })); });
       return setCurrent(segment.id, { focus: true, caret: "start" });
     }
     const pair = splitSpeechAt({ ...segment, text: area.value }, caretStart);
@@ -462,16 +482,15 @@ export function insertAfter(index, overrides = null) {
   let created;
   commit((p) => {
     const at = Math.min(index, p.segments.length - 1);
-    created = overrides || makeLine(nextSpeaker(at, p), "", p, { reading: continuesReading(at, p) });
+    const mode = writeMode();
+    created = overrides || makeLine(nextSpeaker(at, p, mode), "", p, { flow: mode });
     p.segments.splice(index + 1, 0, created);
   });
   setCurrent(created.id, { focus: true, caret: "end" });
   return created;
 }
 export function appendLine() {
-  const target = project();
-  if (!target.cast.length) addSpeaker(target.settings.scriptMode === "reading" ? NARRATOR : "女声", { texts: ["hello"] });
-  return insertAfter(target.segments.length - 1);
+  return insertAfter(project().segments.length - 1);
 }
 export function insertSegments(segments, { position = "after" } = {}) {
   const current = tab();
@@ -507,10 +526,11 @@ export function readAsPassage(ids) {
     const entry = castEntry(NARRATOR, p) || addSpeaker(NARRATOR, { texts: p.segments.filter((segment) => set.has(segment.id)).map((segment) => segment.text), target: p });
     for (const segment of p.segments) {
       if (!set.has(segment.id) || segment.type !== "speech") continue;
-      segment.speaker = entry.name; segment.voice = entry.voice;
+      segment.speaker = entry.name; segment.voice = entry.voice; segment.flow = "reading";
       if ((Number(segment.pauseAfter) || 0) < 900) segment.pauseAfter = 900;
     }
   }, { kind: "cast", ids });
+  setWriteMode("reading");
   toast(`${count} 句改为旁白朗读`, { detail: "在这段里按回车续写，仍由旁白读下去", actions: [{ label: "撤销", run: () => ctx.undo() }] });
 }
 
@@ -531,32 +551,60 @@ export function alternateSpeakers(ids) {
     for (const segment of p.segments) {
       if (!set.has(segment.id) || segment.type !== "speech") continue;
       const entry = entries[turn % 2];
-      segment.speaker = entry.name; segment.voice = entry.voice;
+      segment.speaker = entry.name; segment.voice = entry.voice; segment.flow = "dialogue";
       if ((Number(segment.pauseAfter) || 0) === 900) segment.pauseAfter = 650;
       turn += 1;
     }
   }, { kind: "cast", ids });
+  setWriteMode("dialogue");
   toast(`${lines.length} 句改为对话：${pair[0]} 和 ${pair[1]} 轮流`, { detail: "说话人不对时，点句子前的名字或按 Tab 切换", actions: [{ label: "撤销", run: () => ctx.undo() }] });
 }
 
-/** Insert a passage paragraph (narrator) or a dialogue turn after the current line, whatever the script's default. */
+/** Insert a passage paragraph or a dialogue turn after the current line, and keep writing in that mode. */
 export function insertFlow(kind) {
-  const target = project();
-  const index = Math.max(-1, target.segments.findIndex((segment) => segment.id === tab().ui.current));
-  const at = index >= 0 ? index : target.segments.length - 1;
-  let created;
+  const index = project().segments.findIndex((segment) => segment.id === tab().ui.current);
+  setWriteMode(kind);
+  return insertAfter(index >= 0 ? index : project().segments.length - 1);
+}
+
+// ---- writing mode: what Enter and "添加" write next (follows the line the cursor is on) ----------------------
+export function writeMode() {
+  const ui = tab().ui;
+  return ui.writeMode || (project().settings.scriptMode === "reading" ? "reading" : "dialogue");
+}
+export function setWriteMode(mode) {
+  const current = tab();
+  current.ui.writeMode = mode === "reading" ? "reading" : "dialogue";
+  current.ui.modeFor = current.ui.current;
+  emit("writemode", current.ui.writeMode);
+}
+/** When the cursor moves to another line, the mode follows that line (as Word's style box follows the paragraph). */
+function syncWriteMode() {
+  const current = tab();
+  if (current.ui.modeFor === current.ui.current) return;
+  current.ui.modeFor = current.ui.current;
+  const index = project().segments.findIndex((segment) => segment.id === current.ui.current);
+  const flow = index >= 0 ? segmentFlow(index, project()) : "";
+  if (flow && flow !== current.ui.writeMode) { current.ui.writeMode = flow; emit("writemode", flow); }
+}
+
+/** Make lines passage paragraphs or dialogue turns. */
+export function setLineFlow(ids, mode) {
+  const lines = project().segments.filter((segment) => ids.includes(segment.id) && segment.type === "speech");
+  if (!lines.length) return;
+  if (mode === "reading") return readAsPassage(ids);
+  if (lines.length >= 2) return alternateSpeakers(ids);
+  const index = project().segments.indexOf(lines[0]);
   commit((p) => {
-    let speaker = NARRATOR;
-    if (kind === "dialogue") {
-      const before = at >= 0 && p.segments[at]?.type === "speech" ? p.segments[at].speaker : "";
-      const talkers = p.cast.filter((entry) => entry.name !== NARRATOR).map((entry) => entry.name);
-      // After a speaker, the other one answers; after narration (or at the start) the first speaker begins.
-      speaker = before && before !== NARRATOR ? talkers.find((name) => name !== before) || (before === "女声" ? "男声" : "女声") : talkers[0] || "女声";
+    const segment = p.segments[index];
+    segment.flow = "dialogue";
+    if (segment.speaker === NARRATOR) {
+      const entry = castEntry(nextSpeaker(index - 1, p, "dialogue"), p) || addSpeaker(nextSpeaker(index - 1, p, "dialogue"), { texts: [segment.text], target: p });
+      segment.speaker = entry.name; segment.voice = entry.voice;
     }
-    created = makeLine(speaker, "", p, { reading: kind === "reading" });
-    p.segments.splice(at + 1, 0, created);
-  });
-  setCurrent(created.id, { focus: true, caret: "end" });
+    if ((Number(segment.pauseAfter) || 0) === 900) segment.pauseAfter = 650;
+  }, { kind: "cast", ids });
+  setWriteMode("dialogue");
 }
 
 export function moveLines(ids, direction) {

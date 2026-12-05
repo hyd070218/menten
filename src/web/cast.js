@@ -19,8 +19,6 @@ export function renderCast() {
   for (const entry of castInfo(target)) list.append(castCard(entry));
   list.append(el("button", { class: "cast-add", type: "button", title: "添加一个说话人", html: `${icon("plus", 15)}<span>角色</span>`, onclick: () => ctx.addSpeakerFlow([]) }));
   for (const button of $("accentSwitch").querySelectorAll("button")) button.setAttribute("aria-pressed", String(button.dataset.accent === target.settings.accent));
-  const english = target.cast.some((entry) => /^en-/.test(entry.voice));
-  $("accentSwitch").hidden = !english && target.cast.length > 0;
 }
 
 function initials(name) {
@@ -134,27 +132,32 @@ export function auditionSpeaker(name) {
   ctx.playSegments([segment], { gaps: false, scope: "speaker-audition", highlightSpeaker: name });
 }
 
-/** Swap English voices between American and British for the whole cast. */
+const ACCENT_NAMES = { us: "美式英语", gb: "英式英语", zh: "普通话" };
+const ACCENT_VOICE = { us: /^en-US-/, gb: /^en-GB-/, zh: /^zh-CN-(?!.*(liaoning|shaanxi|henan|shandong|sichuan|guangxi))/i };
+
+/** Re-voice the whole cast in American English, British English or Mandarin (same gender, different people). */
 function switchAccent(accent) {
   const target = project();
-  if (target.settings.accent === accent) return;
-  const pattern = accent === "gb" ? /^en-(US|AU|CA|IN)-/ : /^en-(GB|IE)-/;
+  if (target.settings.accent === accent && target.cast.every((entry) => !entry.voice || ACCENT_VOICE[accent].test(entry.voice))) return;
+  const keep = ACCENT_VOICE[accent];
   const mapping = new Map();
-  const used = new Set(target.cast.filter((entry) => !pattern.test(entry.voice)).map((entry) => entry.voice));
+  const used = new Set(target.cast.filter((entry) => keep.test(entry.voice)).map((entry) => entry.voice));
   for (const entry of target.cast) {
-    if (!pattern.test(entry.voice)) continue;
+    if (!entry.voice || keep.test(entry.voice) || mapping.has(entry.voice)) continue;
     const gender = getVoice(entry.voice)?.gender || "";
-    const next = suggestVoice({ label: entry.name, language: "en", accent, used, gender: entry.name === NARRATOR ? "" : gender });
+    const next = suggestVoice({ label: entry.name, language: accent === "zh" ? "zh" : "en", accent, used, gender: entry.name === NARRATOR ? "" : gender });
     used.add(next);
     mapping.set(entry.voice, next);
   }
+  const chinese = (text) => /[\u3400-\u9fff]/.test(text) && !/[A-Za-z]{3,}/.test(text);
   commit((p) => {
     p.settings.accent = accent;
     for (const entry of p.cast) if (mapping.has(entry.voice)) entry.voice = mapping.get(entry.voice);
-    for (const segment of p.segments) if (segment.type === "speech" && mapping.has(segment.voice)) segment.voice = mapping.get(segment.voice);
+    // A Chinese line keeps its Mandarin voice even when the cast switches to English.
+    for (const segment of p.segments) if (segment.type === "speech" && mapping.has(segment.voice) && !(accent !== "zh" && chinese(segment.text))) segment.voice = mapping.get(segment.voice);
   }, { kind: "cast" });
-  setPref("lastAccent", accent);
-  if (mapping.size) toast(`已把 ${mapping.size} 个角色换成${accent === "gb" ? "英式" : "美式"}发音`, { actions: [{ label: "撤销", run: () => ctx.undo() }] });
+  if (accent !== "zh") setPref("lastAccent", accent);
+  toast(mapping.size ? `已把 ${mapping.size} 个角色换成${ACCENT_NAMES[accent]}声音` : `自动配音将优先使用${ACCENT_NAMES[accent]}声音`, { detail: mapping.size ? "每个角色保持原来的性别；单句另选的声音不变" : "", actions: mapping.size ? [{ label: "撤销", run: () => ctx.undo() }] : [] });
 }
 
 export function ensureSpeakerForNewProject(target, mode) {

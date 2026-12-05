@@ -3,14 +3,16 @@ import { loadIcons, setIcon } from "./icons.js";
 import { api } from "./api.js";
 import {
   state, tab, project, on, commit, undo, loadWorkspace, openTab, switchTab, closeTab, blankProject, setPref,
-  castEntry, castInfo, addSpeaker, speakerColor, voiceForSegment, flushSave,
+  castEntry, castInfo, addSpeaker, speakerColor, voiceForSegment, flushSave, scheduleSave,
 } from "./store.js";
 import { setVoices, getVoice, voiceSummary } from "./voice-model.js";
 import { Player } from "./player.js";
 import {
   initEditor, renderScript, refreshRow, renderSelection, setCurrent, setPlaying, setLineState, selectedIds, selectAll, clearSelection,
   insertAfter, insertSegments, setSpeaker, deleteLines, toggleLines, repeatBlock, pauseMenu, readAsPassage, alternateSpeakers, insertFlow,
+  writeMode, setWriteMode, setLineFlow,
 } from "./editor.js";
+import { segmentFlow } from "./ops.js";
 import { initCast, renderCast, setSpeakerVoice, ensureSpeakerForNewProject } from "./cast.js";
 import { initInspector, renderInspector, inspectorEditing, focusInspectorField } from "./inspector.js";
 import { initVoicePicker, openVoicePicker } from "./voice-picker.js";
@@ -43,7 +45,8 @@ const ctx = {
   setSpeaker, insertCue, insertSegments: (segments) => insertSegments(segments, { position: "after" }),
   openLibrary, openExport, focusInspector, undo: () => doUndo(-1), setEngine, refreshSelection, afterInsert, renderTabs,
   applyDisplay, pickDocument, readDocument, repeatBlock, refreshBed: () => renderBed(), openComposer: (text) => openComposer(text),
-  selectedIds, openRateDialog: (scope, speaker) => openRateDialog(scope, speaker),
+  selectedIds, openRateDialog: (scope, speaker) => openRateDialog(scope, speaker), setLineFlow: (ids, mode) => setLineFlow(ids, mode),
+  refreshInspector: () => renderInspector(),
 };
 
 // ---- clip requests -------------------------------------------------------------------------------------
@@ -92,13 +95,20 @@ function renderHeader() {
   if (document.activeElement !== $("projectTitle")) $("projectTitle").value = target.name;
   document.title = `${target.name} · 声序`;
   for (const button of $("engineSwitch").querySelectorAll("button")) button.setAttribute("aria-pressed", String(button.dataset.engine === target.settings.speechMode));
-  for (const button of $("modeSwitch").querySelectorAll("button")) button.setAttribute("aria-pressed", String(button.dataset.mode === target.settings.scriptMode));
+  renderWriteMode();
   $("quickStart").placeholder = target.settings.scriptMode === "reading"
     ? "把要朗读的文章粘贴到这里，空行分段……"
     : "W: Hi Tom, did you finish the history project?\nM: Almost. I still need to add the timeline.\nW: Do you want to work on it together after class?";
   renderSaveState();
   renderHealth();
   renderBed();
+}
+/** The 听力对话 / 文章朗读 switch shows how the next line will be written (and the line the cursor is on). */
+function renderWriteMode() {
+  const mode = writeMode();
+  for (const button of $("modeSwitch").querySelectorAll("button")) button.setAttribute("aria-pressed", String(button.dataset.mode === mode));
+  $("addLineLabel").textContent = mode === "reading" ? "添加一段朗读" : "添加一句对话";
+  $("addLine").title = mode === "reading" ? "在末尾添加一段朗读（由旁白接着读）" : "在末尾添加一句对话（自动换到另一位说话人）";
 }
 const renderStats = debounce(() => {
   const target = project();
@@ -137,6 +147,7 @@ on("switch", () => {
   renderAll();
 });
 on("tabs", renderTabs);
+on("writemode", renderWriteMode);
 on("current", () => renderInspector());
 on("save", renderSaveState);
 
@@ -466,10 +477,22 @@ function wire() {
   $("engineSwitch").addEventListener("click", (event) => { const button = event.target.closest("[data-engine]"); if (button) setEngine(button.dataset.engine); });
   $("modeSwitch").addEventListener("click", (event) => {
     const button = event.target.closest("[data-mode]");
-    if (!button || project().settings.scriptMode === button.dataset.mode) return;
-    commit((p) => { p.settings.scriptMode = button.dataset.mode; }, { kind: "settings" });
-    toast(button.dataset.mode === "reading" ? "默认改为文章朗读：新段落由同一人接着读" : "默认改为听力对话：回车后说话人自动轮换", { detail: "已有内容不变。同一份稿件里可以混用：旁白连续朗读的段落里回车仍是旁白，对话里回车自动轮换；也可以在“插入”里分别加朗读段落或对话。", timeout: 5200 });
+    if (!button) return;
+    const mode = button.dataset.mode;
+    const target = project();
+    const id = tab().ui.current;
+    const index = target.segments.findIndex((segment) => segment.id === id);
+    const lineFlow = index >= 0 ? segmentFlow(index, target) : "";
+    setWriteMode(mode);
+    // Remembered as the script's default (new scripts, pasted text that could be either); not an undo step.
+    if (target.settings.scriptMode !== mode) { target.settings.scriptMode = mode; scheduleSave(); }
+    const reading = mode === "reading";
+    const convert = lineFlow && lineFlow !== mode ? [{ label: reading ? "把当前句改为朗读" : "把当前句改为对话", run: () => setLineFlow(tab().ui.selected.size > 1 ? selectedIds() : [id], mode) }] : [];
+    toast(reading ? "接下来写朗读段落" : "接下来写对话", { detail: reading ? "按回车或「添加一段朗读」，由旁白接着往下读。已写的内容不变，随时可以切回对话。" : "按回车或「添加一句对话」，说话人自动轮换。已写的内容不变，随时可以切回朗读。", actions: convert, timeout: 4200 });
+    // Back to the line, so Enter continues right away.
+    if (index >= 0 && target.segments[index].type === "speech") setCurrent(id, { select: false, focus: true, caret: "end" });
   });
+
   $("playAll").addEventListener("click", () => { if (player.scope === "project" && player.state !== "idle") player.stop(); else playFrom(null); });
   $("exportBtn").addEventListener("click", openExport);
   $("bedBtn").addEventListener("click", (event) => bedMenu(event.currentTarget));
