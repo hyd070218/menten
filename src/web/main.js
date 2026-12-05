@@ -516,7 +516,7 @@ function afterInsert(segments) {
   requestAnimationFrame(() => document.querySelector(`.line[data-id="${segments[0].id}"]`)?.scrollIntoView({ block: "center", behavior: "smooth" }));
 }
 function doUndo(direction) {
-  if (!undo(direction)) toast(direction < 0 ? "没有可以撤销的操作" : "没有可以重做的操作", { timeout: 1500 });
+  undo(direction);
 }
 let pendingDocument = null;
 function pickDocument(callback) { pendingDocument = callback; $("documentFileInput").click(); }

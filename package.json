@@ -1,6 +1,6 @@
 {
   "name": "microsoft-voice-studio",
-  "version": "4.4.0",
+  "version": "4.4.1",
   "private": true,
   "type": "module",
   "description": "声序：英语听力对话与朗读稿配音工作台（Windows 便携版）",

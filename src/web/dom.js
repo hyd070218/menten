@@ -55,6 +55,8 @@ export const fmtSeconds = (ms) => {
 // ---- toasts ------------------------------------------------------------------------
 /** `key`: a toast with the same key replaces the previous one instead of stacking on it. */
 export function toast(message, { detail = "", actions = [], error = false, timeout, key = "" } = {}) {
+  // Edits are undone with Ctrl+Z or the undo button, so "done — 撤销" confirmations are not shown at all.
+  if (!error && actions.some((action) => action.label === "撤销")) return () => {};
   const host = $("toasts");
   if (key) for (const old of host.querySelectorAll(`.toast[data-key="${key}"]`)) old.remove();
   const node = el("div", { class: `toast${error ? " error" : ""}`, role: error ? "alert" : "status", dataset: key ? { key } : undefined });
