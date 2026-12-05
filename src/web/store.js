@@ -24,7 +24,7 @@ export const state = {
     favorites: [], recents: [], voiceGroups: [], activeVoiceGroupId: "",
     theme: "light", editorFontSize: 17, scriptFont: "serif",
     exportDirectory: "", exportSubtitles: false, sidebarHidden: false, inspectorHidden: false, follow: true, speed: 1,
-    defaultCue: "lib:ding-dong-soft", favoriteMedia: [],
+    defaultCue: "lib:ding-dong-soft", favoriteMedia: [], latinFont: "", cjkFont: "",
   },
   saveState: "saved",
 };
@@ -212,6 +212,8 @@ export async function loadWorkspace() {
     speed: [0.75, 0.9, 1, 1.1, 1.25, 1.5].includes(Number(prefs.speed)) ? Number(prefs.speed) : 1,
     lastAccent: prefs.lastAccent === "gb" ? "gb" : "us",
     defaultCue: typeof prefs.defaultCue === "string" && prefs.defaultCue ? prefs.defaultCue : "lib:ding-dong-soft",
+    latinFont: typeof prefs.latinFont === "string" ? prefs.latinFont.slice(0, 120) : "",
+    cjkFont: typeof prefs.cjkFont === "string" ? prefs.cjkFont.slice(0, 120) : "",
     favoriteMedia: Array.isArray(prefs.favoriteMedia) ? prefs.favoriteMedia.filter((id) => typeof id === "string").slice(0, 100) : [],
   });
   for (const entry of Array.isArray(saved.tabs) ? saved.tabs.slice(0, 30) : []) {

@@ -88,6 +88,7 @@ function speakerCardMenu(entry, anchor) {
   const index = target.cast.findIndex((item) => item.name === entry.name);
   openMenu(anchor, [
     { label: "更换声音…", icon: "mic", run: () => pickSpeakerVoice(entry.name) },
+    { label: "设置这个角色的语速…", icon: "gauge", disabled: !entry.count, run: () => ctx.openRateDialog("speaker", entry.name) },
     { label: "只听这个角色的台词", icon: "play", disabled: !entry.count, run: () => ctx.playSegments(target.segments.filter((segment) => segment.type === "speech" && segment.speaker === entry.name), { gaps: false, scope: "speaker" }) },
     { label: "选中这个角色的全部台词", icon: "check", disabled: !entry.count, run: () => {
       const current = tab();

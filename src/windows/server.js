@@ -1,4 +1,5 @@
 import { azureSpeech } from "./azure-speech.js";
+import { installedFonts } from "./fonts.js";
 import http from "node:http";
 import fs from "node:fs";
 import path from "node:path";
@@ -9,7 +10,7 @@ import WordExtractor from "word-extractor";
 import { createSpeechService, SAMPLE_RATE, SpeechError, writeAtomic } from "./speech.js";
 import { createRenderer, runFfmpeg } from "./export.js";
 
-export const VERSION = "4.1.0";
+export const VERSION = "4.2.0";
 const APP_ROOT = path.resolve(process.env.MVS_APP_ROOT || process.cwd());
 const DATA_ROOT = path.resolve(process.env.MVS_DATA_ROOT || path.join(process.env.LOCALAPPDATA || os.tmpdir(), "MicrosoftVoiceStudio"));
 const MEDIA_ROOT = path.join(DATA_ROOT, "media");
@@ -409,6 +410,7 @@ async function handleApi(request, response, url) {
     return sendJson(response, 200, { saved: true });
   }
   if (route === "POST /api/documents/extract") return sendJson(response, 200, await extractDocument(request));
+  if (route === "GET /api/fonts") return sendJson(response, 200, installedFonts({ refresh: url.searchParams.get("refresh") === "1" }));
   if (route === "GET /api/media") { const category = url.searchParams.get("category") || "all"; return sendJson(response, 200, { items: listMedia(category), builtin: listLibrary(category) }); }
   if (route === "POST /api/media") return handleMediaUpload(request, response, url.searchParams.get("category") || "music");
   const mediaPath = url.pathname.startsWith("/api/media/") ? decodeURIComponent(url.pathname.slice(11)) : "";

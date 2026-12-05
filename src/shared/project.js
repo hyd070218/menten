@@ -15,6 +15,7 @@ export const DEFAULT_SETTINGS = Object.freeze({
   normalizeAudio: true,
   sampleRate: 0,
   scriptMode: "dialogue",
+  rate: 0,
   accent: "us",
   backgroundMusic: null,
 });
@@ -106,6 +107,7 @@ export function migrateProject(input) {
   settings.synthesisConcurrency = Math.max(1, Math.min(6, Number(settings.synthesisConcurrency) || 4));
   settings.scriptMode = settings.scriptMode === "reading" ? "reading" : "dialogue";
   settings.accent = settings.accent === "gb" ? "gb" : "us";
+  settings.rate = Math.max(-50, Math.min(50, Math.round(Number(settings.rate) || 0)));
   settings.backgroundMusic = normalizeBed(settings.backgroundMusic);
   settings.sampleRate = Number(settings.sampleRate) === 48000 || (!Number(settings.sampleRate) && settings.speechQuality === "master") ? 48000 : 0;
   const segments = Array.isArray(input.segments) ? input.segments.map((segment) => {

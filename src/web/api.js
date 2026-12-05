@@ -31,6 +31,7 @@ export const api = {
   startJob: (payload) => request("POST", "/api/jobs", payload),
   job: (id) => request("GET", `/api/jobs/${id}`),
   cancelJob: (id) => request("POST", `/api/jobs/${id}/cancel`, {}),
+  fonts: (refresh = false) => request("GET", `/api/fonts${refresh ? "?refresh=1" : ""}`),
   media: (category) => request("GET", `/api/media?category=${encodeURIComponent(category)}`),
   deleteMedia: (id) => request("DELETE", `/api/media/${id}`),
   uploadMedia: (file, category) => request("POST", `/api/media?category=${encodeURIComponent(category)}`, file, {

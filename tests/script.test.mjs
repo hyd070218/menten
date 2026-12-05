@@ -51,8 +51,13 @@ test("Enter continues the conversation with the other speaker; reading keeps the
   const project = dialogue([["女声", "Hi."], ["男声", "Hello."], ["女声", "How are you?"]]);
   assert.equal(nextSpeaker(2, project), "男声");
   assert.equal(nextSpeaker(1, project), "女声");
+  // The reading default no longer overrides a dialogue that is already under way…
   project.settings.scriptMode = "reading";
-  assert.equal(nextSpeaker(2, project), "女声");
+  assert.equal(nextSpeaker(2, project), "男声");
+  // …but a lone reader keeps reading.
+  const reading = dialogue([["女声", "Once upon a time."]]);
+  reading.settings.scriptMode = "reading";
+  assert.equal(nextSpeaker(0, reading), "女声");
   const line = makeLine("男声", "", project);
   assert.equal(line.voice, "en-US-GuyNeural");
 });

@@ -9,11 +9,13 @@ import { setVoices, getVoice, voiceSummary } from "./voice-model.js";
 import { Player } from "./player.js";
 import {
   initEditor, renderScript, refreshRow, renderSelection, setCurrent, setPlaying, setLineState, selectedIds, selectAll, clearSelection,
-  insertAfter, insertSegments, setSpeaker, deleteLines, toggleLines, repeatBlock, pauseMenu,
+  insertAfter, insertSegments, setSpeaker, deleteLines, toggleLines, repeatBlock, pauseMenu, readAsPassage, alternateSpeakers, insertFlow,
 } from "./editor.js";
 import { initCast, renderCast, setSpeakerVoice, ensureSpeakerForNewProject } from "./cast.js";
 import { initInspector, renderInspector, inspectorEditing, focusInspectorField } from "./inspector.js";
 import { initVoicePicker, openVoicePicker } from "./voice-picker.js";
+import { initFonts, scriptFontStack } from "./fonts.js";
+import { initRateDialog, openRateDialog, renderRateButton } from "./rate.js";
 import { initComposer, openComposer, closeComposer, composerOpen, addDraft, previewText, highlightDraft } from "./composer.js";
 import { initDialogs, openExport, openLibrary, openTemplates, openHelp, openDisplay, makeCue, saveProjectFile, exporting, loadLibrary, libraryItem, mediaSegment, defaultCue, setBed, uploadFiles } from "./dialogs.js";
 import { setCueFactory } from "./ops.js";
@@ -41,6 +43,7 @@ const ctx = {
   setSpeaker, insertCue, insertSegments: (segments) => insertSegments(segments, { position: "after" }),
   openLibrary, openExport, focusInspector, undo: () => doUndo(-1), setEngine, refreshSelection, afterInsert, renderTabs,
   applyDisplay, pickDocument, readDocument, repeatBlock, refreshBed: () => renderBed(), openComposer: (text) => openComposer(text),
+  selectedIds, openRateDialog: (scope, speaker) => openRateDialog(scope, speaker),
 };
 
 // ---- clip requests -------------------------------------------------------------------------------------
@@ -102,6 +105,7 @@ const renderStats = debounce(() => {
   const speech = target.segments.filter((segment) => segment.type === "speech" && segment.enabled !== false).length;
   $("scriptStats").textContent = `${speech} 句 · ${target.cast.length} 个角色`;
   $("durationEstimate").textContent = `约 ${fmtTime(target.segments.length ? estimateProjectSeconds(target) : 0)}`;
+  renderRateButton();
 }, 120);
 function renderSaveState() {
   const value = state.saveState;
@@ -142,6 +146,8 @@ function applyDisplay() {
   const theme = state.prefs.theme === "system" ? (darkQuery.matches ? "dark" : "light") : state.prefs.theme;
   document.body.dataset.theme = theme;
   document.body.dataset.scriptFont = state.prefs.scriptFont;
+  const stack = scriptFontStack();
+  if (stack) document.body.style.setProperty("--font-script", stack); else document.body.style.removeProperty("--font-script");
   document.body.style.setProperty("--script-size", `${state.prefs.editorFontSize}px`);
   $("app").classList.toggle("sidebar-hidden", state.prefs.sidebarHidden);
   $("speedSelect").value = String(state.prefs.speed);
@@ -462,7 +468,7 @@ function wire() {
     const button = event.target.closest("[data-mode]");
     if (!button || project().settings.scriptMode === button.dataset.mode) return;
     commit((p) => { p.settings.scriptMode = button.dataset.mode; }, { kind: "settings" });
-    toast(button.dataset.mode === "reading" ? "文章朗读：回车新起一段，仍由同一位朗读者朗读" : "听力对话：回车写下一句，说话人自动轮换", { timeout: 2600 });
+    toast(button.dataset.mode === "reading" ? "默认改为文章朗读：新段落由同一人接着读" : "默认改为听力对话：回车后说话人自动轮换", { detail: "已有内容不变。同一份稿件里可以混用：旁白连续朗读的段落里回车仍是旁白，对话里回车自动轮换；也可以在“插入”里分别加朗读段落或对话。", timeout: 5200 });
   });
   $("playAll").addEventListener("click", () => { if (player.scope === "project" && player.state !== "idle") player.stop(); else playFrom(null); });
   $("exportBtn").addEventListener("click", openExport);
@@ -472,6 +478,9 @@ function wire() {
   $("importDocument").addEventListener("click", () => pickDocument((text) => openComposer(text)));
   $("insertMenuBtn").addEventListener("click", (event) => openMenu(event.currentTarget, [
     { label: "一句台词", icon: "plus", hint: "Alt Enter", run: () => { const index = project().segments.findIndex((segment) => segment.id === tab().ui.current); insertAfter(index >= 0 ? index : project().segments.length - 1); } },
+    { label: "朗读段落（旁白）", icon: "book", run: () => insertFlow("reading") },
+    { label: "对话（两人轮流）", icon: "chat", run: () => insertFlow("dialogue") },
+    "-",
     { label: "停顿（作答留白）", icon: "pauseGap", hint: "Ctrl Shift P", run: () => insertCue("silence") },
     { label: `提示音（${libraryItem(state.prefs.defaultCue)?.title || "默认"}）`, icon: "bell", hint: "Ctrl Shift B", run: () => insertCue("beep") },
     { label: "从提示音库选择…", icon: "bell", run: () => openLibrary("cue") },
@@ -496,11 +505,15 @@ function wire() {
     const action = button.dataset.batch;
     if (action === "speaker") openMenu(button, [...castInfo().map((entry) => ({ label: entry.name, color: entry.color, run: () => setSpeaker(ids, entry.name) })), "-", { label: "新角色…", icon: "plus", run: () => addSpeakerFlow(ids) }]);
     if (action === "pause") pauseMenu(ids, button);
+    if (action === "rate") openRateDialog("selected");
+    if (action === "passage") readAsPassage(ids);
+    if (action === "dialogue") alternateSpeakers(ids);
     if (action === "repeat-block") repeatBlock(ids);
     if (action === "toggle") toggleLines(ids);
     if (action === "play") playSelection();
     if (action === "delete") deleteLines(ids);
     if (action === "clear") clearSelection();
+    if (action === "all") selectAll();
   });
 
   // empty state
@@ -658,6 +671,8 @@ async function boot() {
   initVoicePicker(ctx);
   initComposer(ctx);
   initDialogs(ctx);
+  initFonts(ctx);
+  initRateDialog(ctx);
   wire();
   try { state.info = await api.info(); } catch { state.info = null; }
   $("versionLabel").textContent = `v${state.info?.version || "4"}`;

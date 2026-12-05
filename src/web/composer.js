@@ -38,6 +38,7 @@ export function initComposer(context) {
   $("draftSplit").addEventListener("change", () => { draft().split = $("draftSplit").value; syncControls(); refresh(); scheduleSave(); });
   $("draftCount").addEventListener("input", debounce(() => { draft().count = Math.max(1, Math.min(200, Number($("draftCount").value) || 1)); refresh(); scheduleSave(); }, 150));
   $("draftPace").addEventListener("change", () => { draft().pace = $("draftPace").value; refresh(); scheduleSave(); });
+  $("draftRate").addEventListener("change", () => { draft().rate = $("draftRate").value; scheduleSave(); });
   $("draftPosition").addEventListener("change", () => { draft().position = $("draftPosition").value; scheduleSave(); });
   $("draftClear").addEventListener("click", () => { $("draftText").value = ""; resetCorrections(); draft().text = ""; refresh(); $("draftText").focus(); });
   $("draftLoadDoc").addEventListener("click", () => ctx.pickDocument((text) => loadText(text)));
@@ -109,6 +110,9 @@ function syncControls() {
   $("draftCount").value = d.count || 6;
   $("draftPace").value = d.pace || "natural";
   $("draftPosition").value = d.position || "end";
+  const rate = Number(project().settings.rate) || 0;
+  $("draftRate").querySelector('option[value=""]').textContent = `默认（${rate ? `${rate > 0 ? "+" : ""}${rate}%` : "正常"}）`;
+  $("draftRate").value = d.rate ?? "";
   $("draftPace").querySelector('[value="compact"]').hidden = reading;
 }
 
@@ -360,9 +364,14 @@ function lineSpeakerMenu(anchor, unit) {
   ]);
 }
 
-function buildSegments({ pace = draft().pace, mode = result?.kind || "dialogue", repeatBlocks = draft().repeat !== false } = {}) {
+/** The composer's speed choice, or the script's default speed for new lines. */
+function draftRate() {
+  const chosen = draft().rate;
+  return chosen === "" || chosen == null ? Number(project().settings.rate) || 0 : Math.max(-50, Math.min(50, Number(chosen) || 0));
+}
+function buildSegments({ pace = draft().pace, mode = result?.kind || "dialogue", repeatBlocks = draft().repeat !== false, rate = draftRate() } = {}) {
   const voices = Object.fromEntries(draftCast.map((entry) => [entry.name, entry.voice]));
-  return withReadableVoices(unitsToSegments(units, { pace, mode, voices, repeatBlocks }), voices);
+  return withReadableVoices(unitsToSegments(units, { pace, mode, voices, repeatBlocks, rate }), voices);
 }
 
 // An English voice cannot read Chinese. Chinese lines in an English script (the Chinese instructions of a
@@ -421,7 +430,7 @@ export async function addDraft({ text = null, position = null } = {}) {
   const target = project();
   const where = position || (fromComposer ? d.position : "end") || "end";
   if (where === "replace" && target.segments.length && !(await confirmDialog({ title: "替换整个稿件？", body: `当前的 ${target.segments.length} 项内容会被新稿件替换。可以用 Ctrl+Z 撤销。`, ok: "替换", danger: true }))) return false;
-  const segments = buildSegments({ pace: fromComposer ? d.pace : "natural", mode: useMode, repeatBlocks: fromComposer ? d.repeat !== false : true });
+  const segments = buildSegments({ pace: fromComposer ? d.pace : "natural", mode: useMode, repeatBlocks: fromComposer ? d.repeat !== false : true, rate: fromComposer ? draftRate() : Number(project().settings.rate) || 0 });
   const cast = draftCast;
   const anchor = tab().ui.current;
   commit((p) => {

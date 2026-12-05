@@ -1,7 +1,7 @@
 import { $, el, escapeHtml, fmtSeconds, openMenu, toast, autoGrow, confirmDialog } from "./dom.js";
 import { icon } from "./icons.js";
 import { state, tab, project, commit, castInfo, castEntry, speakerColor, addSpeaker, emit, NARRATOR } from "./store.js";
-import { nextSpeaker, makeLine, speakerPrefix, analyzeDraft, unitsToSegments, duplicateSegments, joinText } from "./ops.js";
+import { nextSpeaker, continuesReading, makeLine, speakerPrefix, analyzeDraft, unitsToSegments, duplicateSegments, joinText } from "./ops.js";
 import { describeAnalysis } from "../shared/script-analyzer.js";
 import { splitSpeechAt, matchesSegment } from "../shared/editing.js";
 import { BEEP_PRESETS } from "../shared/beeps.js";
@@ -28,6 +28,7 @@ export function initEditor(context) {
     lineMenu(row.dataset.id, { x: event.clientX, y: event.clientY });
   });
   initDrag(script);
+  initBoxSelect(script);
   $("addLine").addEventListener("click", () => appendLine());
   if (!nativeSizing) window.addEventListener("resize", () => { for (const row of rows.values()) { const area = row.querySelector("textarea"); if (area) autoGrow(area); } });
 }
@@ -67,7 +68,12 @@ export function renderScript() {
 
 function createRow(segment) {
   const row = el("div", { class: "line", role: "listitem", dataset: { id: segment.id, type: segment.type } });
-  const num = el("div", { class: "num", draggable: "true", title: "点击选择 · Shift/Ctrl 多选 · 拖动排序" });
+  // Gutter: a check box (click to add to the selection, drag down the boxes to select a range) and the line
+  // number, which turns into a grip on hover: drag it to move the line (or all selected lines).
+  const num = el("div", { class: "num" }, [
+    el("button", { class: "sel-box", type: "button", role: "checkbox", tabindex: "-1", "aria-checked": "false", title: "勾选（可多选）· 按住向下拖可连续勾选 · Shift 点选一段", html: icon("check", 12) }),
+    el("span", { class: "grip", draggable: "true", title: "拖动调整顺序 · 点击选中这一句" }, [el("span", { class: "n" }), el("span", { class: "dots", html: icon("grip", 14) })]),
+  ]);
   row.append(num);
   if (segment.type === "speech") {
     row.append(
@@ -90,9 +96,11 @@ function createRow(segment) {
 
 function updateRow(row, segment, index, target) {
   const current = tab();
-  row.querySelector(".num").textContent = String(index + 1);
+  const number = String(index + 1);
+  const label = row.querySelector(".num .n");
+  if (label.textContent !== number) { label.textContent = number; row.querySelector(".sel-box").setAttribute("aria-label", `选择第 ${number} 句`); }
   row.classList.toggle("current", current.ui.current === segment.id);
-  row.classList.toggle("selected", current.ui.selected.has(segment.id) && current.ui.selected.size > 1);
+  paintSelected(row, segment.id, current);
   row.classList.toggle("disabled", segment.enabled === false);
   const previous = target.segments[index - 1];
   row.classList.toggle("item-start", Boolean(previous && segment.type === "speech" && previous.type !== "speech" && previous.type !== "silence"));
@@ -144,15 +152,28 @@ export function refreshRow(id) {
   if (row && index >= 0) updateRow(row, target.segments[index], index, target);
 }
 
+/** Several lines are selected on purpose (not just the line being edited). */
+const picking = (current = tab()) => current.ui.selected.size > 1 || (Boolean(current.ui.picked) && current.ui.selected.size > 0);
+function paintSelected(row, id, current) {
+  const on = picking(current) && current.ui.selected.has(id);
+  row.classList.toggle("selected", on);
+  const box = row.querySelector(".sel-box");
+  if (box && box.getAttribute("aria-checked") !== String(on)) box.setAttribute("aria-checked", String(on));
+}
 export function renderSelection() {
   const current = tab();
   for (const [id, row] of rows) {
     row.classList.toggle("current", current.ui.current === id);
-    row.classList.toggle("selected", current.ui.selected.has(id) && current.ui.selected.size > 1);
+    paintSelected(row, id, current);
   }
   const count = current.ui.selected.size;
-  $("selectionBar").hidden = count < 2;
+  const active = picking(current);
+  $("script").classList.toggle("picking", active);
+  $("selectionBar").hidden = !active;
+  document.body.classList.toggle("has-selection", active);
+  const total = project().segments.length;
   $("selectionText").textContent = `已选 ${count} 句`;
+  $("selectAllBtn").hidden = count >= total;
 }
 
 export function setPlaying(id) {
@@ -179,7 +200,7 @@ export function setCurrent(id, { select = true, focus = false, caret = null } = 
   const current = tab();
   const changed = current.ui.current !== id;
   current.ui.current = id;
-  if (select) { current.ui.selected = new Set(id ? [id] : []); current.ui.anchor = id; }
+  if (select) { current.ui.selected = new Set(id ? [id] : []); current.ui.anchor = id; current.ui.picked = false; }
   if (focus && id) focusLine(id, caret);
   renderSelection();
   if (changed || select) emit("current", id);
@@ -205,12 +226,14 @@ export function selectedIds() {
 export function selectAll() {
   const current = tab();
   current.ui.selected = new Set(project().segments.map((segment) => segment.id));
+  current.ui.picked = true;
   renderSelection();
   emit("current", current.ui.current);
 }
 export function clearSelection() {
   const current = tab();
   current.ui.selected = new Set(current.ui.current ? [current.ui.current] : []);
+  current.ui.picked = false;
   renderSelection();
   emit("current", current.ui.current);
 }
@@ -232,6 +255,7 @@ function onClick(event) {
   const id = row.dataset.id;
   const segment = project().segments.find((item) => item.id === id);
   if (!segment) return;
+  if (event.target.closest(".sel-box")) return; // handled on pointerdown (supports drag-to-select)
   if (event.target.closest(".num")) return clickSelect(id, event);
   if (event.target.closest(".speaker-chip")) return speakerMenu(id, event.target.closest(".speaker-chip"));
   if (event.target.closest(".play-line")) return ctx.playLine(id);
@@ -251,12 +275,15 @@ function clickSelect(id, event) {
     const a = ids.indexOf(current.ui.anchor), b = ids.indexOf(id);
     const [from, to] = a < b ? [a, b] : [b, a];
     current.ui.selected = new Set(ids.slice(from, to + 1));
+    current.ui.picked = true;
   } else if (event.ctrlKey || event.metaKey) {
     if (current.ui.selected.has(id) && current.ui.selected.size > 1) current.ui.selected.delete(id); else current.ui.selected.add(id);
     current.ui.anchor = id;
+    current.ui.picked = true;
   } else {
     current.ui.selected = new Set([id]);
     current.ui.anchor = id;
+    current.ui.picked = false;
   }
   current.ui.current = id;
   renderSelection();
@@ -304,9 +331,12 @@ function onPaste(event) {
   if (!segment) return;
   event.preventDefault();
   const target = project();
-  // A reading project keeps pasted text as narration; otherwise let recognition decide (an article pasted
-  // into a dialogue is read by the narrator, not split between two speakers).
-  const analysis = analyzeDraft(text, { mode: target.settings.scriptMode === "reading" ? "reading" : "auto", split: "paragraph" });
+  // Recognition decides per paste, so passages and dialogues mix in one script: a labelled dialogue
+  // ("W: … M: …") stays a dialogue even in a reading script, and an article pasted into a dialogue is read
+  // by the narrator. Only text that could be either follows the script's default.
+  const auto = analyzeDraft(text, { mode: "auto", split: "paragraph" });
+  const marked = auto.kind === "dialogue" && /说话人标记|破折号|对话题组/.test(auto.reason);
+  const analysis = target.settings.scriptMode === "reading" && !marked ? analyzeDraft(text, { mode: "reading", split: "paragraph" }) : auto;
   const units = analysis.units;
   if (!units.length) return;
   const area = event.target;
@@ -316,7 +346,7 @@ function onPaste(event) {
   commit((p) => {
     const voices = {};
     for (const unit of units) voices[unit.speaker] = (castEntry(unit.speaker, p) || addSpeaker(unit.speaker, { texts: units.filter((u) => u.speaker === unit.speaker).map((u) => u.text), target: p })).voice;
-    const created = unitsToSegments(units, { mode: analysis.kind, voices });
+    const created = unitsToSegments(units, { mode: analysis.kind, voices, rate: Number(project().settings.rate) || 0 });
     const own = p.segments[index];
     if (!before.trim() && !after.trim()) {
       p.segments.splice(index, 1, ...created);
@@ -351,6 +381,10 @@ function onKeyDown(event) {
   const target = project();
 
   if (mod && key === "Enter" && !event.shiftKey) { event.preventDefault(); return ctx.playLine(segment.id); }
+  if (event.shiftKey && !mod && !event.altKey && (key === "ArrowUp" || key === "ArrowDown")) {
+    const edge = !area || (caretStart === caretEnd && (key === "ArrowUp" ? caretStart === 0 : caretEnd === length)) || (area && tab().ui.selected.size > 1 && tab().ui.picked);
+    if (edge) { event.preventDefault(); return extendSelection(index, key === "ArrowUp" ? -1 : 1); }
+  }
   if (event.altKey && (key === "ArrowUp" || key === "ArrowDown")) { event.preventDefault(); return moveLines(selectedIds(), key === "ArrowUp" ? -1 : 1); }
   if (event.altKey && key === "Enter") { event.preventDefault(); return insertAfter(index); }
   if (mod && (key === "d" || key === "D")) { event.preventDefault(); return duplicateLines(selectedIds()); }
@@ -427,7 +461,8 @@ function moveFocus(index, direction, caret) {
 export function insertAfter(index, overrides = null) {
   let created;
   commit((p) => {
-    created = overrides || makeLine(nextSpeaker(Math.min(index, p.segments.length - 1), p), "", p);
+    const at = Math.min(index, p.segments.length - 1);
+    created = overrides || makeLine(nextSpeaker(at, p), "", p, { reading: continuesReading(at, p) });
     p.segments.splice(index + 1, 0, created);
   });
   setCurrent(created.id, { focus: true, caret: "end" });
@@ -461,6 +496,67 @@ export function setSpeaker(ids, name) {
   }, { kind: "cast", ids });
   const id = tab().ui.current;
   if (id && document.activeElement?.tagName !== "TEXTAREA") focusLine(id);
+}
+
+/** Read the lines as one passage: the narrator reads them, with paragraph pauses. */
+export function readAsPassage(ids) {
+  const set = new Set(ids);
+  const count = project().segments.filter((segment) => set.has(segment.id) && segment.type === "speech").length;
+  if (!count) return;
+  commit((p) => {
+    const entry = castEntry(NARRATOR, p) || addSpeaker(NARRATOR, { texts: p.segments.filter((segment) => set.has(segment.id)).map((segment) => segment.text), target: p });
+    for (const segment of p.segments) {
+      if (!set.has(segment.id) || segment.type !== "speech") continue;
+      segment.speaker = entry.name; segment.voice = entry.voice;
+      if ((Number(segment.pauseAfter) || 0) < 900) segment.pauseAfter = 900;
+    }
+  }, { kind: "cast", ids });
+  toast(`${count} 句改为旁白朗读`, { detail: "在这段里按回车续写，仍由旁白读下去", actions: [{ label: "撤销", run: () => ctx.undo() }] });
+}
+
+/** Turn the lines into a dialogue: two people take turns (the two already in the lines, else the first two in the cast). */
+export function alternateSpeakers(ids) {
+  const set = new Set(ids);
+  const lines = project().segments.filter((segment) => set.has(segment.id) && segment.type === "speech");
+  if (lines.length < 2) { toast("至少选中两句才能轮流分配"); return; }
+  let pair = [];
+  for (const segment of lines) if (segment.speaker !== NARRATOR && !pair.includes(segment.speaker)) pair.push(segment.speaker);
+  for (const entry of project().cast) if (pair.length < 2 && entry.name !== NARRATOR && !pair.includes(entry.name)) pair.push(entry.name);
+  for (const name of ["女声", "男声"]) if (pair.length < 2 && !pair.includes(name)) pair.push(name);
+  pair = pair.slice(0, 2);
+  commit((p) => {
+    const texts = (turn) => lines.filter((_, index) => index % 2 === turn).map((segment) => segment.text);
+    const entries = pair.map((name, turn) => castEntry(name, p) || addSpeaker(name, { texts: texts(turn), target: p }));
+    let turn = 0;
+    for (const segment of p.segments) {
+      if (!set.has(segment.id) || segment.type !== "speech") continue;
+      const entry = entries[turn % 2];
+      segment.speaker = entry.name; segment.voice = entry.voice;
+      if ((Number(segment.pauseAfter) || 0) === 900) segment.pauseAfter = 650;
+      turn += 1;
+    }
+  }, { kind: "cast", ids });
+  toast(`${lines.length} 句改为对话：${pair[0]} 和 ${pair[1]} 轮流`, { detail: "说话人不对时，点句子前的名字或按 Tab 切换", actions: [{ label: "撤销", run: () => ctx.undo() }] });
+}
+
+/** Insert a passage paragraph (narrator) or a dialogue turn after the current line, whatever the script's default. */
+export function insertFlow(kind) {
+  const target = project();
+  const index = Math.max(-1, target.segments.findIndex((segment) => segment.id === tab().ui.current));
+  const at = index >= 0 ? index : target.segments.length - 1;
+  let created;
+  commit((p) => {
+    let speaker = NARRATOR;
+    if (kind === "dialogue") {
+      const before = at >= 0 && p.segments[at]?.type === "speech" ? p.segments[at].speaker : "";
+      const talkers = p.cast.filter((entry) => entry.name !== NARRATOR).map((entry) => entry.name);
+      // After a speaker, the other one answers; after narration (or at the start) the first speaker begins.
+      speaker = before && before !== NARRATOR ? talkers.find((name) => name !== before) || (before === "女声" ? "男声" : "女声") : talkers[0] || "女声";
+    }
+    created = makeLine(speaker, "", p, { reading: kind === "reading" });
+    p.segments.splice(at + 1, 0, created);
+  });
+  setCurrent(created.id, { focus: true, caret: "end" });
 }
 
 export function moveLines(ids, direction) {
@@ -586,8 +682,14 @@ export function lineMenu(id, anchor) {
     speech ? { label: "这一句换个声音…", icon: "mic", run: () => ctx.pickLineVoice(id) } : null,
     "-",
     { label: "在下方插入一句", icon: "plus", hint: "Alt Enter", run: () => insertAfter(index) },
+    { label: "在下方插入朗读段落", icon: "book", run: () => insertFlow("reading") },
+    { label: "在下方插入对话", icon: "chat", run: () => insertFlow("dialogue") },
     { label: "插入停顿", icon: "pauseGap", run: () => ctx.insertCue("silence", index) },
     { label: "插入提示音", icon: "bell", run: () => ctx.insertCue("beep", index) },
+    "-",
+    speech ? { label: ids.length > 1 ? `语速…（${ids.length} 句）` : "语速…", icon: "gauge", run: () => (ids.length > 1 ? ctx.openRateDialog("selected") : ctx.focusInspector("rate")) } : null,
+    speech ? { label: ids.length > 1 ? "改为旁白朗读" : "改为旁白朗读这一句", icon: "book", run: () => readAsPassage(ids) } : null,
+    speech && ids.length > 1 ? { label: "改为两人轮流对话", icon: "chat", run: () => alternateSpeakers(ids) } : null,
     "-",
     { label: "复制一份", icon: "copy", hint: "Ctrl D", run: () => duplicateLines(ids) },
     { label: "再读一遍（整段重复）", icon: "repeat", run: () => repeatBlock(ids) },
@@ -599,25 +701,132 @@ export function lineMenu(id, anchor) {
   ].filter(Boolean), { align: anchor instanceof Element ? "end" : "start" });
 }
 
-// ---- drag & drop -----------------------------------------------------------------------------------------
+// ---- check boxes: click to add, drag down the boxes to select a run of lines ------------------------------
+function initBoxSelect(script) {
+  script.addEventListener("pointerdown", (event) => {
+    const box = event.target.closest(".sel-box");
+    if (!box || event.button !== 0) return;
+    event.preventDefault();
+    const current = tab();
+    const order = project().segments.map((segment) => segment.id);
+    const startId = box.closest(".line").dataset.id;
+    // The line being edited is "selected" without being ticked; the first tick starts a fresh selection.
+    const base = new Set(picking(current) ? current.ui.selected : []);
+    if (event.shiftKey && current.ui.anchor && order.includes(current.ui.anchor)) {
+      const a = order.indexOf(current.ui.anchor), b = order.indexOf(startId);
+      for (const id of order.slice(Math.min(a, b), Math.max(a, b) + 1)) base.add(id);
+      current.ui.selected = base;
+      current.ui.picked = true;
+      current.ui.current = startId;
+      renderSelection();
+      emit("current", startId);
+      return;
+    }
+    const adding = !base.has(startId);
+    const from = order.indexOf(startId);
+    let last = from;
+    const apply = (to) => {
+      const next = new Set(base);
+      for (const id of order.slice(Math.min(from, to), Math.max(from, to) + 1)) { if (adding) next.add(id); else next.delete(id); }
+      if (!next.size && current.ui.current) { current.ui.selected = new Set([current.ui.current]); current.ui.picked = false; }
+      else { current.ui.selected = next; current.ui.picked = true; }
+      renderSelection();
+    };
+    apply(from);
+    const scroller = $("editorColumn");
+    let pointerY = event.clientY;
+    let timer = 0;
+    const lineAt = (y) => {
+      const host = script.getBoundingClientRect();
+      const hit = document.elementFromPoint(host.left + 20, y)?.closest?.(".line");
+      return hit && script.contains(hit) ? order.indexOf(hit.dataset.id) : -1;
+    };
+    const track = () => {
+      const at = lineAt(pointerY);
+      if (at >= 0 && at !== last) { last = at; apply(at); }
+    };
+    const edgeScroll = () => {
+      const area = scroller.getBoundingClientRect();
+      const step = pointerY < area.top + 50 ? -14 : pointerY > area.bottom - 50 ? 14 : 0;
+      if (step) { scroller.scrollTop += step; track(); }
+      timer = requestAnimationFrame(edgeScroll);
+    };
+    timer = requestAnimationFrame(edgeScroll);
+    const move = (moveEvent) => { pointerY = moveEvent.clientY; track(); };
+    const up = () => {
+      cancelAnimationFrame(timer);
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+      window.removeEventListener("pointercancel", up);
+      const id = order[last];
+      current.ui.anchor = startId;
+      if (adding && id) current.ui.current = id;
+      renderSelection();
+      emit("current", current.ui.current);
+    };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up);
+    window.addEventListener("pointercancel", up);
+  });
+}
+
+/** Shift+↑/↓ past the first/last character of a line extends the selection to the neighbouring line. */
+function extendSelection(index, direction) {
+  const target = project();
+  const current = tab();
+  const next = target.segments[index + direction];
+  if (!next) return;
+  const order = target.segments.map((segment) => segment.id);
+  const anchor = current.ui.anchor && order.includes(current.ui.anchor) ? current.ui.anchor : order[index];
+  const a = order.indexOf(anchor), b = index + direction;
+  current.ui.selected = new Set(order.slice(Math.min(a, b), Math.max(a, b) + 1));
+  current.ui.anchor = anchor;
+  current.ui.picked = current.ui.selected.size > 1;
+  current.ui.current = next.id;
+  focusLine(next.id, direction < 0 ? "start" : "end");
+  renderSelection();
+  emit("current", next.id);
+}
+
+// ---- drag & drop: move lines by their grip ------------------------------------------------------------------
 function initDrag(script) {
   let dragging = [];
   let marker = null;
+  let pointerY = 0;
+  let timer = 0;
+  const scroller = $("editorColumn");
   const clear = () => { marker?.classList.remove("drop-before", "drop-after"); marker = null; };
+  // Near the top or bottom edge the script scrolls, so a line can be dragged anywhere in a long script.
+  const edgeScroll = () => {
+    const area = scroller.getBoundingClientRect();
+    const distance = pointerY < area.top + 70 ? pointerY - (area.top + 70) : pointerY > area.bottom - 70 ? pointerY - (area.bottom - 70) : 0;
+    if (distance) scroller.scrollTop += Math.max(-24, Math.min(24, distance / 3));
+    timer = requestAnimationFrame(edgeScroll);
+  };
   script.addEventListener("dragstart", (event) => {
-    const row = event.target.closest(".line");
-    if (!row || !event.target.classList.contains("num")) { event.preventDefault(); return; }
+    const row = event.target.closest?.(".line");
+    if (!row || !event.target.closest?.(".grip")) { event.preventDefault(); return; }
     const current = tab();
-    dragging = current.ui.selected.has(row.dataset.id) && current.ui.selected.size > 1 ? selectedIds() : [row.dataset.id];
+    dragging = picking(current) && current.ui.selected.has(row.dataset.id) ? selectedIds() : [row.dataset.id];
     event.dataTransfer.effectAllowed = "move";
     event.dataTransfer.setData("text/plain", dragging.join(","));
-    for (const id of dragging) rows.get(id)?.classList.add("dragging");
+    // A small label instead of a ghost of the whole row: what is being moved.
+    const first = project().segments.find((segment) => segment.id === dragging[0]);
+    const text = dragging.length > 1 ? `移动 ${dragging.length} 句` : first?.type === "speech" ? `${first.speaker}：${first.text.slice(0, 28) || "（空）"}${first.text.length > 28 ? "…" : ""}` : "移动这一项";
+    const ghost = el("div", { class: "drag-ghost", text });
+    document.body.append(ghost);
+    event.dataTransfer.setDragImage(ghost, 14, 16);
+    setTimeout(() => ghost.remove(), 0);
+    pointerY = event.clientY;
+    timer = requestAnimationFrame(edgeScroll);
+    requestAnimationFrame(() => { for (const id of dragging) rows.get(id)?.classList.add("dragging"); script.classList.add("drag-active"); });
   });
   script.addEventListener("dragover", (event) => {
     if (!dragging.length) return;
+    pointerY = event.clientY;
     const row = event.target.closest(".line");
-    if (!row || dragging.includes(row.dataset.id)) return clear();
     event.preventDefault();
+    if (!row || dragging.includes(row.dataset.id)) return clear();
     const box = row.getBoundingClientRect();
     const after = event.clientY > box.top + box.height / 2;
     if (marker !== row) clear();
@@ -625,6 +834,8 @@ function initDrag(script) {
     row.classList.toggle("drop-after", after);
     row.classList.toggle("drop-before", !after);
   });
+  // Dragging over the scroll area outside the list (e.g. below the last line) still scrolls.
+  scroller.addEventListener("dragover", (event) => { if (dragging.length) pointerY = event.clientY; });
   script.addEventListener("drop", (event) => {
     if (!dragging.length || !marker) return;
     event.preventDefault();
@@ -640,5 +851,11 @@ function initDrag(script) {
     });
     clear();
   });
-  script.addEventListener("dragend", () => { for (const id of dragging) rows.get(id)?.classList.remove("dragging"); dragging = []; clear(); });
+  script.addEventListener("dragend", () => {
+    cancelAnimationFrame(timer);
+    for (const id of dragging) rows.get(id)?.classList.remove("dragging");
+    script.classList.remove("drag-active");
+    dragging = [];
+    clear();
+  });
 }

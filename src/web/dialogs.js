@@ -4,6 +4,7 @@ import { api } from "./api.js";
 import { state, tab, project, commit, setPref, voiceForSegment, addSpeaker, NARRATOR, flushSave } from "./store.js";
 import { getVoice } from "./voice-model.js";
 import { buildExamPreset, createBeep, createMusic, createSilence, estimateProjectSeconds, normalizeBed } from "../shared/project.js";
+import { openDisplayFonts, renderFontFields } from "./fonts.js";
 import { safeFilename } from "../shared/ssml.js";
 
 let ctx = null;
@@ -28,8 +29,8 @@ export function initDialogs(context) {
   $("templateDialog").addEventListener("close", () => { if ($("templateDialog").returnValue === "ok") insertTemplate(); });
   // display
   $("themeSelect").addEventListener("change", () => { setPref("theme", $("themeSelect").value); ctx.applyDisplay(); });
-  $("fontSizeSelect").addEventListener("change", () => { setPref("editorFontSize", Number($("fontSizeSelect").value)); ctx.applyDisplay(); });
-  $("fontFaceSelect").addEventListener("change", () => { setPref("scriptFont", $("fontFaceSelect").value); ctx.applyDisplay(); });
+  $("fontSizeSelect").addEventListener("change", () => { setPref("editorFontSize", Number($("fontSizeSelect").value)); ctx.applyDisplay(); renderFontFields(); });
+  $("fontFaceSelect").addEventListener("change", () => { setPref("scriptFont", $("fontFaceSelect").value); ctx.applyDisplay(); renderFontFields(); });
 }
 
 // ---- export ----------------------------------------------------------------------------------
@@ -392,9 +393,10 @@ function insertTemplate() {
 
 // ---- help & display -------------------------------------------------------------------------------------
 const SHORTCUTS = [
-  ["写稿", [["Enter", "下一句（对话自动换人）"], ["Shift Enter", "句内换行"], ["Tab / Shift Tab", "切换说话人"], ["Ctrl 1…9", "指定第 N 个角色"], ["W: / M: / 人名:", "行首输入即可识别角色"], ["Backspace（行首）", "与上一句合并"], ["Alt ↑ / ↓", "上移 / 下移"], ["Ctrl D", "复制当前句"], ["Ctrl Shift K", "删除当前句"]]],
+  ["写稿", [["Enter", "下一句（对话里自动换人，朗读段落里同一人续读）"], ["Shift Enter", "句内换行"], ["Tab / Shift Tab", "切换说话人"], ["Ctrl 1…9", "指定第 N 个角色"], ["W: / M: / 人名:", "行首输入即可识别角色"], ["Backspace（行首）", "与上一句合并"], ["Alt ↑ / ↓", "上移 / 下移"], ["Ctrl D", "复制当前句"], ["Ctrl Shift K", "删除当前句"]]],
+  ["选择与排序", [["点小方框", "勾选这一句（可多选）"], ["按住小方框向下拖", "连续勾选多句"], ["Shift 点小方框 / 行号", "选中一段"], ["Shift ↑ / ↓（行首 / 行尾）", "把选择扩到上一句 / 下一句"], ["拖动行号", "调整顺序（选中多句时一起移动）"], ["Ctrl A（未在输入时）", "全选"], ["Esc", "取消选择"]]],
   ["试听与导出", [["Ctrl Enter", "试听当前句"], ["空格", "播放 / 暂停（不在输入时）"], ["F5", "从头试听整稿"], ["Shift F5", "从当前句开始播放"], ["Esc", "停止播放"], ["Ctrl E", "导出音频"]]],
-  ["稿件", [["Ctrl N", "新建稿件"], ["Ctrl O", "打开工程文件"], ["Ctrl S", "保存工程文件（.mvsproj）"], ["Ctrl Shift V", "粘贴整稿"], ["Ctrl Shift B", "在当前句后插入提示音"], ["Ctrl Shift P", "在当前句后插入作答留白"], ["Ctrl Z / Ctrl Y", "撤销 / 重做"], ["Ctrl F", "查找台词"], ["Ctrl A（未在输入时）", "全选"]]],
+  ["稿件", [["Ctrl N", "新建稿件"], ["Ctrl O", "打开工程文件"], ["Ctrl S", "保存工程文件（.mvsproj）"], ["Ctrl Shift V", "粘贴整稿"], ["Ctrl Shift B", "在当前句后插入提示音"], ["Ctrl Shift P", "在当前句后插入作答留白"], ["Ctrl Z / Ctrl Y", "撤销 / 重做"], ["Ctrl F", "查找台词"]]],
 ];
 export function openHelp() {
   $("helpVersion").textContent = `声序 ${state.info?.version || ""} · 稿件自动保存在便携目录 UserData 中`;
@@ -410,6 +412,8 @@ export function openHelp() {
     "没有网络时，切换到顶部的“离线校听”，用本机机械音检查脚本、角色和停顿。",
     "已经试听过的句子会缓存在本机，导出时直接复用，整稿导出通常只需几秒。",
     "考试音频常用做法：选中整段对话 → 选择栏里点“再读一遍”，即可得到“播放两遍”。",
+    "朗读与对话可以写在同一份稿件里：“插入”菜单分别有“朗读段落”和“对话”；选中几句后也可以点“改为朗读”或“两人轮流”。顶部的“听力对话 / 文章朗读”只决定新稿件默认怎么续写。",
+    "语速：工具栏“语速”可以一次设置全部台词、某个角色或所选句子；单句在右侧面板里点常用语速或直接输入数值（-20 就是 0.8 倍速）。",
     "整稿不用整理格式：直接粘贴或把 Word / TXT 拖进窗口，说话人、题号、选项、答案与译文会自动识别；被略过的内容可以在下方逐条恢复。",
     "把音频文件拖进窗口会上传到“我的上传”并插入到当前位置；工具栏“背景音乐”可为整稿垫乐，说话时自动压低。",
     "选中提示音后，右侧面板的下拉框可以直接换成库里的任意提示音，选中即试听。",
@@ -420,6 +424,7 @@ export function openDisplay() {
   $("themeSelect").value = state.prefs.theme;
   $("fontSizeSelect").value = String(state.prefs.editorFontSize);
   $("fontFaceSelect").value = state.prefs.scriptFont;
+  openDisplayFonts();
   $("displayDialog").showModal();
 }
 

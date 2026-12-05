@@ -31,7 +31,7 @@
       <button class="side-link" id="openDisplay"><span data-icon="sun"></span>显示</button>
       <button class="side-link" id="openHelp"><span data-icon="help"></span>快捷键与帮助</button>
       <div class="engine-health" id="engineHealth"><i></i><span>正在连接</span></div>
-      <div class="version" id="versionLabel">v4.1.0</div>
+      <div class="version" id="versionLabel">v4.2.0</div>
     </div>
   </aside>
 
@@ -68,9 +68,9 @@
           </section>
 
           <div class="script-toolbar" id="scriptToolbar">
-            <div class="segmented" role="group" aria-label="稿件类型" id="modeSwitch">
-              <button data-mode="dialogue" aria-pressed="true" title="一行一句，回车自动换到下一位说话人">听力对话</button>
-              <button data-mode="reading" aria-pressed="false" title="按段落朗读，回车新段仍由同一人朗读">文章朗读</button>
+            <div class="segmented" role="group" aria-label="默认写法（可混用）" id="modeSwitch">
+              <button data-mode="dialogue" aria-pressed="true" title="默认按对话写：回车自动换到下一位说话人。&#10;可以和朗读段落混用：旁白连续朗读的段落里回车仍是旁白。">听力对话</button>
+              <button data-mode="reading" aria-pressed="false" title="默认按文章写：回车新段仍由同一人朗读。&#10;可以和对话混用：两人轮流说话的地方回车自动轮换。">文章朗读</button>
             </div>
             <span class="toolbar-gap"></span>
             <button class="btn ghost" id="openComposer" title="粘贴整稿（Ctrl+Shift+V）：粘贴或导入整篇稿件，先核对试听再加入" aria-label="粘贴整稿"><span data-icon="paste"></span><span class="tb-label">粘贴整稿</span></button>
@@ -78,22 +78,13 @@
             <div class="menu-wrap">
               <button class="btn ghost" id="insertMenuBtn" aria-haspopup="menu" aria-label="插入" title="插入台词、停顿、提示音或音乐"><span data-icon="plus"></span><span class="tb-label">插入</span><span data-icon="chevron"></span></button>
             </div>
+            <button class="btn ghost rate-btn" id="rateBtn" title="语速：整稿、某个角色或所选句子统一设置" aria-label="语速设置"><span data-icon="gauge"></span><span class="tb-label" id="rateLabel">语速</span></button>
             <button class="btn ghost bed-btn" id="bedBtn" aria-haspopup="menu" title="背景音乐：循环铺满整稿，有人说话时自动压低"><span data-icon="waves"></span><span class="bed-label" id="bedLabel">背景音乐</span></button>
             <label class="find" title="查找（Ctrl+F）"><span data-icon="search"></span><input id="findInput" type="search" placeholder="查找" aria-label="查找台词"></label>
             <button class="icon-btn ghost" id="undoBtn" title="撤销（Ctrl+Z）" aria-label="撤销" data-icon="undo"></button>
             <button class="icon-btn ghost" id="redoBtn" title="重做（Ctrl+Y）" aria-label="重做" data-icon="redo"></button>
           </div>
 
-          <div class="selection-bar" id="selectionBar" hidden>
-            <span id="selectionText">已选 0 句</span>
-            <button class="btn small ghost" data-batch="speaker">指定角色</button>
-            <button class="btn small ghost" data-batch="pause">设置停顿</button>
-            <button class="btn small ghost" data-batch="repeat-block" title="把所选句子复制一遍放在后面，用于“对话播放两遍”">再读一遍</button>
-            <button class="btn small ghost" data-batch="toggle">停用/启用</button>
-            <button class="btn small ghost" data-batch="play">试听所选</button>
-            <button class="btn small ghost danger" data-batch="delete">删除</button>
-            <button class="icon-btn ghost small" data-batch="clear" aria-label="取消选择" data-icon="close"></button>
-          </div>
 
           <div class="script" id="script" role="list" aria-label="稿件台词"></div>
 
@@ -114,6 +105,23 @@
           </div>
           <div class="no-match" id="noMatch" hidden>没有找到匹配的台词。<button class="link" id="clearFind">清除查找</button></div>
           <button class="add-line" id="addLine" title="在末尾添加一句（Alt+Enter 在当前句后插入）"><span data-icon="plus"></span>添加一句</button>
+          <div class="selection-dock">
+            <div class="selection-bar" role="toolbar" aria-label="所选句子" id="selectionBar" hidden>
+              <span id="selectionText">已选 0 句</span>
+              <button class="btn small ghost" data-batch="all" id="selectAllBtn" title="全选（Ctrl+A）">全选</button>
+              <span class="sel-sep"></span>
+              <button class="btn small ghost" data-batch="speaker" title="把所选句子交给某个角色">角色</button>
+              <button class="btn small ghost" data-batch="pause" title="所选句子之后的停顿">停顿</button>
+              <button class="btn small ghost" data-batch="rate">语速</button>
+              <button class="btn small ghost" data-batch="passage" title="所选句子改由旁白连续朗读（段落停顿）">改为朗读</button>
+              <button class="btn small ghost" data-batch="dialogue" title="所选句子改为两人轮流说">两人轮流</button>
+              <button class="btn small ghost" data-batch="repeat-block" title="把所选句子复制一遍放在后面，用于“对话播放两遍”">再读一遍</button>
+              <button class="btn small ghost" data-batch="toggle" title="停用后导出时跳过">停用</button>
+              <button class="btn small ghost" data-batch="play">试听</button>
+              <button class="btn small ghost danger" data-batch="delete">删除</button>
+              <button class="icon-btn ghost small" data-batch="clear" aria-label="取消选择" title="取消选择（Esc）" data-icon="close"></button>
+            </div>
+          </div>
         </div>
       </main>
 
@@ -177,6 +185,7 @@
   </div>
   <footer class="drawer-foot">
     <label class="field inline">节奏<select id="draftPace"><option value="natural">自然停顿</option><option value="compact">紧凑对话</option><option value="answer">每句后留白 3 秒</option><option value="shadow">逐句读两遍（跟读）</option></select></label>
+    <label class="field inline" title="加入稿件时这些句子的语速">语速<select id="draftRate"><option value="">默认</option><option value="-30">-30% 很慢</option><option value="-20">-20% 慢</option><option value="-10">-10% 稍慢</option><option value="0">正常</option><option value="10">+10% 稍快</option><option value="20">+20% 快</option></select></label>
     <label class="field inline">加入到<select id="draftPosition"><option value="end">稿件末尾</option><option value="after">当前句之后</option><option value="replace">替换整个稿件</option></select></label>
     <span class="toolbar-gap"></span>
     <button class="btn" id="draftListen"><span data-icon="play"></span>试听草稿</button>
@@ -230,6 +239,23 @@
   </div>
 </dialog>
 
+<dialog id="rateDialog" class="dialog narrow">
+  <form method="dialog" class="dialog-card">
+    <header class="dialog-head"><div><h2>语速</h2><p>选好范围，点常用语速或直接输入数值。-20% 就是 0.8 倍速。</p></div><button class="icon-btn ghost" value="cancel" aria-label="关闭" data-icon="close"></button></header>
+    <div class="rate-dialog">
+      <fieldset class="rate-scope" id="rateScope">
+        <legend>应用到</legend>
+        <label class="scope-option"><input type="radio" name="rateScope" value="all" checked><span><b>全部台词</b><small id="rateScopeAll"></small></span></label>
+        <label class="scope-option"><input type="radio" name="rateScope" value="selected"><span><b>所选句子</b><small id="rateScopeSelected"></small></span></label>
+        <label class="scope-option"><input type="radio" name="rateScope" value="speaker"><span><b>某个角色</b><select id="rateSpeaker" aria-label="角色"></select></span></label>
+      </fieldset>
+      <div id="rateControlHost"></div>
+      <label class="check"><input id="rateAsDefault" type="checkbox" checked>以后新加的句子也用这个语速</label>
+    </div>
+    <footer class="dialog-foot"><span class="muted" id="rateDialogNote"></span><span class="toolbar-gap"></span><button class="btn" value="cancel">取消</button><button class="btn primary" id="rateApply" value="ok">应用</button></footer>
+  </form>
+</dialog>
+
 <dialog id="templateDialog" class="dialog narrow">
   <form method="dialog" class="dialog-card">
     <header class="dialog-head"><div><h2>考试模板</h2><p>生成开场、提示音、题组和结束语，再把原文粘贴进题组。</p></div><button class="icon-btn ghost" value="cancel" aria-label="关闭" data-icon="close"></button></header>
@@ -277,8 +303,23 @@
     <div class="form-grid">
       <label class="field">主题<select id="themeSelect"><option value="light">浅色</option><option value="dark">深色</option><option value="system">跟随系统</option></select></label>
       <label class="field">台词字号<select id="fontSizeSelect"><option value="15">15 px</option><option value="16">16 px</option><option value="17">17 px</option><option value="18">18 px</option><option value="20">20 px</option><option value="22">22 px</option><option value="24">24 px</option></select></label>
-      <label class="field span2">台词字体<select id="fontFaceSelect"><option value="serif">衬线（适合英文原文）</option><option value="sans">无衬线</option></select></label>
+      <label class="field span2">台词风格<select id="fontFaceSelect"><option value="serif">衬线（适合英文原文）</option><option value="sans">无衬线</option></select></label>
+      <div class="field">英文字体<button class="font-field" id="latinFontBtn" type="button" title="从本机已安装的字体中选择"><span class="font-name">默认</span><span class="font-note"></span></button></div>
+      <div class="field">中文字体<button class="font-field" id="cjkFontBtn" type="button" title="从本机已安装的字体中选择"><span class="font-name">默认</span><span class="font-note"></span></button></div>
+      <div class="field span2">预览<div class="font-preview" id="fontPreview"><div>W: Excuse me, is this seat taken?</div><div>M: 没有人，请坐。No, please sit down.</div></div></div>
     </div>
+  </div>
+</dialog>
+
+<dialog id="fontDialog" class="dialog font-dialog">
+  <div class="dialog-card">
+    <header class="dialog-head"><div><h2 id="fontDialogTitle">选择字体</h2><p id="fontDialogSub"></p></div><button class="icon-btn ghost" data-close aria-label="关闭" data-icon="close"></button></header>
+    <div class="font-toolbar">
+      <label class="find wide"><span data-icon="search"></span><input id="fontSearch" type="search" placeholder="搜索字体名称，如 Times、宋体、雅黑" aria-label="搜索字体" autocomplete="off"></label>
+      <label class="check" id="fontShowAllWrap"><input type="checkbox" id="fontShowAll">显示全部字体</label>
+    </div>
+    <div class="font-list" id="fontList" role="listbox"></div>
+    <footer class="media-foot"><span id="fontCount"></span><span class="toolbar-gap"></span><span class="muted">刚安装的字体看不到？</span><button class="btn small ghost" id="fontRefresh" type="button">重新读取</button></footer>
   </div>
 </dialog>
 

@@ -5,6 +5,7 @@ import { voiceSummary } from "./voice-model.js";
 import { BEEP_PRESETS } from "../shared/beeps.js";
 import { estimateProjectSeconds } from "../shared/project.js";
 import { libraryChoices, libraryItem } from "./dialogs.js";
+import { rateControl } from "./rate.js";
 
 let ctx = null;
 export let inspectorEditing = false;
@@ -126,7 +127,7 @@ function speechInspector(segment, index, target) {
       ]),
     ]),
     section("语气", [
-      slider({ label: "语速", value: Number(segment.rate) || 0, min: -50, max: 50, unit: "%", onInput: (v) => edit(ids, (s) => { s.rate = v; }, "rate") }),
+      rateControl({ label: "语速", value: Number(segment.rate) || 0, onChange: (v) => edit(ids, (s) => { s.rate = v; }, "rate") }),
       slider({ label: "音调", value: Number(segment.pitch) || 0, min: -30, max: 30, unit: " Hz", onInput: (v) => edit(ids, (s) => { s.pitch = v; }, "pitch") }),
       slider({ label: "音量", value: Number(segment.volume) || 0, min: -50, max: 50, unit: "%", onInput: (v) => edit(ids, (s) => { s.volume = v; }, "volume") }),
     ]),
@@ -161,7 +162,7 @@ function multiInspector(ids, target) {
       el("div", { class: "insp-row" }, [el("div", { class: "label" }, [el("span", { text: "声音" })]), (() => { const voices = new Set(speech.map((s) => voiceForSegment(s, target))); return voiceField(voices.size === 1 ? voiceForSegment(speech[0], target) : "", "var(--text-3)", () => ctx.pickVoiceForLines(speechIds), "为所选台词统一换声音", voices.size > 1 ? `${voices.size} 个不同的声音` : ""); })()]),
     ]));
     out.push(section("语气（批量）", [
-      slider({ label: "语速", value: Number(speech[0].rate) || 0, mixed: !same("rate"), min: -50, max: 50, unit: "%", onInput: (v) => edit(speechIds, (s) => { s.rate = v; }, "rate") }),
+      rateControl({ label: "语速", value: Number(speech[0].rate) || 0, mixed: !same("rate"), onChange: (v) => edit(speechIds, (s) => { s.rate = v; }, "rate") }),
       slider({ label: "音调", value: Number(speech[0].pitch) || 0, mixed: !same("pitch"), min: -30, max: 30, unit: " Hz", onInput: (v) => edit(speechIds, (s) => { s.pitch = v; }, "pitch") }),
       slider({ label: "音量", value: Number(speech[0].volume) || 0, mixed: !same("volume"), min: -50, max: 50, unit: "%", onInput: (v) => edit(speechIds, (s) => { s.volume = v; }, "volume") }),
     ]));
@@ -264,8 +265,9 @@ function projectInspector(target) {
   const words = speech.reduce((sum, segment) => sum + (segment.text.match(/[A-Za-z0-9']+/g) || []).length + (segment.text.match(/[㐀-鿿]/g) || []).length, 0);
   const seconds = estimateProjectSeconds(target);
   const settings = target.settings;
-  const applyAll = (mutate, group) => { inspectorEditing = true; try { commit((p) => { for (const segment of p.segments) if (segment.type === "speech") mutate(segment); }, { kind: "structure", group }); } finally { inspectorEditing = false; } };
-  const allRate = speech.length && speech.every((segment) => (segment.rate || 0) === (speech[0].rate || 0)) ? speech[0].rate || 0 : 0;
+  const applyAll = (mutate, group) => { inspectorEditing = true; try { commit((p) => { for (const segment of p.segments) if (segment.type === "speech") mutate(segment, p); if (!p.segments.some((segment) => segment.type === "speech")) mutate({}, p); }, { kind: "structure", group }); } finally { inspectorEditing = false; } };
+  let allRate = speech.length && speech.every((segment) => (segment.rate || 0) === (speech[0].rate || 0)) ? speech[0].rate || 0 : 0;
+  if (!speech.length) allRate = Number(settings.rate) || 0;
   return [
     head("稿件概览"),
     section("", [el("div", { class: "insp-stats" }, [
@@ -275,21 +277,21 @@ function projectInspector(target) {
       el("div", { class: "insp-stat" }, [el("b", { text: String(words) }), el("span", { text: "词 / 字" })]),
     ])]),
     section("整稿语气", [
-      slider({ label: "全部台词语速", value: allRate, mixed: speech.length > 0 && !speech.every((segment) => (segment.rate || 0) === (speech[0].rate || 0)), min: -50, max: 50, unit: "%", onInput: (v) => applyAll((s) => { s.rate = v; }, "all-rate") }),
-      el("p", { class: "insp-note", text: "听力材料常用 -10% 到 -20% 放慢语速。试听时也可以在底部临时调整播放速度。" }),
+      rateControl({ label: "全部台词语速", name: "all-rate", value: allRate, mixed: speech.length > 0 && !speech.every((segment) => (segment.rate || 0) === (speech[0].rate || 0)), onChange: (v) => applyAll((s, p) => { s.rate = v; p.settings.rate = v; }, "all-rate") }),
+      el("p", { class: "insp-note", text: "同时作为新加句子的默认语速。听力材料常用 -10% 到 -20%。也可以在工具栏“语速”里按角色或所选句子设置。" }),
     ]),
     section("导出", [
       el("div", { class: "insp-row" }, [el("div", { class: "label" }, [el("span", { text: "格式" }), el("output", { text: `${String(settings.outputFormat).toUpperCase()}${settings.outputFormat === "mp3" ? ` · ${settings.mp3Bitrate} kbps` : ""}` })])]),
       el("div", { class: "insp-row" }, [el("div", { class: "label" }, [el("span", { text: "开头 / 结尾静音" }), el("output", { text: `${fmtSeconds(settings.leadingSilence)} / ${fmtSeconds(settings.trailingSilence)}` })])]),
       el("button", { class: "btn small", type: "button", html: `${icon("export", 14)}导出设置…`, onclick: () => ctx.openExport() }),
     ]),
-    section("提示", [el("p", { class: "insp-note", html: "点击任意一句查看它的声音、语速和停顿。<br>按住 Shift 或 Ctrl 点击行号可以多选，再统一修改。<br>按 <kbd>F1</kbd> 查看全部快捷键。" })]),
+    section("提示", [el("p", { class: "insp-note", html: "点击任意一句查看它的声音、语速和停顿。<br>勾选行号左边的小方框可以多选（按住向下拖能连续勾选），再统一修改；拖动行号可以调整顺序。<br>按 <kbd>F1</kbd> 查看全部快捷键。" })]),
   ];
 }
 
 export function focusInspectorField(name) {
   const host = $("inspector");
-  const field = name ? host.querySelector(`[data-focus="${name}"]`) || host.querySelector(`[aria-label="${name === "rate" ? "语速" : name}"]`) : null;
+  const field = name ? host.querySelector(`[data-focus="${name}"]`) || host.querySelector(`[aria-label="${name}"]`) : null;
   (field || host.querySelector("input, select, button"))?.focus();
   emit("inspector-focus", name);
 }
