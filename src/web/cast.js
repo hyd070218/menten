@@ -157,7 +157,6 @@ function switchAccent(accent) {
     for (const segment of p.segments) if (segment.type === "speech" && mapping.has(segment.voice) && !(accent !== "zh" && chinese(segment.text))) segment.voice = mapping.get(segment.voice);
   }, { kind: "cast" });
   if (accent !== "zh") setPref("lastAccent", accent);
-  toast(mapping.size ? `已把 ${mapping.size} 个角色换成${ACCENT_NAMES[accent]}声音` : `自动配音将优先使用${ACCENT_NAMES[accent]}声音`, { detail: mapping.size ? "每个角色保持原来的性别；单句另选的声音不变" : "", actions: mapping.size ? [{ label: "撤销", run: () => ctx.undo() }] : [] });
 }
 
 export function ensureSpeakerForNewProject(target, mode) {

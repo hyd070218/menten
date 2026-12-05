@@ -53,23 +53,30 @@ export const fmtSeconds = (ms) => {
 };
 
 // ---- toasts ------------------------------------------------------------------------
-/** `key`: a toast with the same key replaces the previous one instead of stacking on it. */
-export function toast(message, { detail = "", actions = [], error = false, timeout, key = "" } = {}) {
-  // Edits are undone with Ctrl+Z or the undo button, so "done — 撤销" confirmations are not shown at all.
+/**
+ * Feedback without pop-ups: one quiet line of text in the status bar at the bottom of the window (red for
+ * errors; actions such as “打开文件夹” become small links in that line). It is replaced by the next message and
+ * clears itself after a while. Edits are undone with Ctrl+Z or the toolbar, so "done — 撤销" messages are
+ * dropped altogether. Returns a function that clears this message.
+ */
+let noteSeq = 0;
+let noteTimer = 0;
+export function toast(message, { detail = "", actions = [], error = false, timeout } = {}) {
   if (!error && actions.some((action) => action.label === "撤销")) return () => {};
-  const host = $("toasts");
-  if (key) for (const old of host.querySelectorAll(`.toast[data-key="${key}"]`)) old.remove();
-  const node = el("div", { class: `toast${error ? " error" : ""}`, role: error ? "alert" : "status", dataset: key ? { key } : undefined });
-  const msg = el("div", { class: "msg" }, [message]);
-  if (detail) msg.append(el("small", { text: detail }));
-  node.append(msg);
-  const close = () => { node.remove(); clearTimeout(timer); };
-  for (const action of actions) node.append(el("button", { text: action.label, onclick: () => { close(); action.run(); } }));
-  node.append(el("button", { class: "x", "aria-label": "关闭", html: icon("close", 14), onclick: close }));
-  host.append(node);
-  while (host.children.length > 3) host.firstElementChild.remove();
-  const timer = setTimeout(close, timeout ?? (actions.length ? 9000 : error ? 7000 : 3200));
-  return close;
+  const note = $("statusNote");
+  if (!note) return () => {};
+  const seq = ++noteSeq;
+  const clear = () => { if (seq !== noteSeq) return; clearTimeout(noteTimer); note.hidden = true; note.textContent = ""; };
+  note.textContent = "";
+  note.classList.toggle("error", error);
+  note.setAttribute("role", error ? "alert" : "status");
+  note.title = detail ? `${message}\n${detail}` : message;
+  note.append(el("span", { class: "sn-text", text: detail ? `${message}　${detail}` : message }));
+  for (const action of actions) note.append(el("button", { class: "sn-action", type: "button", text: action.label, onclick: () => { clear(); action.run(); } }));
+  note.hidden = false;
+  clearTimeout(noteTimer);
+  noteTimer = setTimeout(clear, timeout ?? (actions.length ? 20000 : error ? 15000 : 6000));
+  return clear;
 }
 
 // ---- popup menu ------------------------------------------------------------------------

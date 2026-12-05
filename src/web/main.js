@@ -12,7 +12,7 @@ import {
   insertAfter, insertSegments, setSpeaker, deleteLines, toggleLines, repeatBlock, pauseMenu, readAsPassage, alternateSpeakers, insertFlow,
   writeMode, setWriteMode, setLineFlow,
 } from "./editor.js";
-import { segmentFlow, buildTranscript, replaceText } from "./ops.js";
+import { buildTranscript, replaceText } from "./ops.js";
 import { initCast, renderCast, setSpeakerVoice, ensureSpeakerForNewProject } from "./cast.js";
 import { initInspector, renderInspector, inspectorEditing, focusInspectorField } from "./inspector.js";
 import { initVoicePicker, openVoicePicker } from "./voice-picker.js";
@@ -493,7 +493,6 @@ function setEngine(mode) {
   if (project().settings.speechMode === mode) return;
   player.stop();
   commit((p) => { p.settings.speechMode = mode; }, { kind: "settings" });
-  toast(mode === "offline" ? "已切换到离线校听" : "已切换到在线语音", { detail: mode === "offline" ? "使用本机机械音检查台词、角色和停顿；正式导出前请切回在线" : "使用微软自然语音试听和导出" });
   renderHealth();
 }
 function insertCue(type, index = null) {
@@ -589,7 +588,6 @@ function wire() {
   title.addEventListener("keydown", (event) => { if (event.key === "Enter") { event.preventDefault(); title.blur(); } });
 
   $("engineSwitch").addEventListener("click", (event) => { const button = event.target.closest("[data-engine]"); if (button) setEngine(button.dataset.engine); });
-  let modeHints = 0;
   $("modeSwitch").addEventListener("click", (event) => {
     const button = event.target.closest("[data-mode]");
     if (!button) return;
@@ -597,16 +595,9 @@ function wire() {
     const target = project();
     const id = tab().ui.current;
     const index = target.segments.findIndex((segment) => segment.id === id);
-    const lineFlow = index >= 0 ? segmentFlow(index, target) : "";
     setWriteMode(mode);
     // Remembered as the script's default (new scripts, pasted text that could be either); not an undo step.
     if (target.settings.scriptMode !== mode) { target.settings.scriptMode = mode; scheduleSave(); }
-    const reading = mode === "reading";
-    const convert = lineFlow && lineFlow !== mode ? [{ label: reading ? "把当前句改为朗读" : "把当前句改为对话", run: () => setLineFlow(tab().ui.selected.size > 1 ? selectedIds() : [id], mode) }] : [];
-    // One toast at a time (it replaces the last one); the explanation only the first couple of times.
-    modeHints += 1;
-    const detail = modeHints <= 2 ? (reading ? "按回车或「添加一段朗读」，由旁白接着往下读。已写的内容不变。" : "按回车或「添加一句对话」，说话人自动轮换。已写的内容不变。") : "";
-    toast(reading ? "接下来写朗读段落" : "接下来写对话", { key: "writemode", detail, actions: convert, timeout: convert.length ? 5000 : 2200 });
     // Back to the line, so Enter continues right away.
     if (index >= 0 && target.segments[index].type === "speech") setCurrent(id, { select: false, focus: true, caret: "end" });
   });

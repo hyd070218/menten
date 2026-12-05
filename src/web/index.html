@@ -31,7 +31,7 @@
       <button class="side-link" id="openDisplay"><span data-icon="sun"></span>显示</button>
       <button class="side-link" id="openHelp"><span data-icon="help"></span>快捷键与帮助</button>
       <div class="engine-health" id="engineHealth"><i></i><span>正在连接</span></div>
-      <div class="version" id="versionLabel">v4.4.1</div>
+      <div class="version" id="versionLabel">v4.4.2</div>
     </div>
   </aside>
 
@@ -139,7 +139,7 @@
         <button class="icon-btn ghost" id="nextBtn" title="下一句" aria-label="下一句" data-icon="next"></button>
       </div>
       <div class="transport-main">
-        <div class="now-playing"><span class="np-speaker" id="npSpeaker"></span><span class="np-text" id="npText">按空格或 ▶ 从选中的句子开始试听</span><span class="np-state" id="npState"></span></div>
+        <div class="now-playing"><span class="np-speaker" id="npSpeaker"></span><span class="np-text" id="npText">按空格或 ▶ 从选中的句子开始试听</span><span class="np-state" id="npState"></span><span class="status-note" id="statusNote" role="status" aria-live="polite" hidden></span></div>
         <div class="timeline empty" id="timeline" role="slider" aria-label="试听进度" tabindex="0"><div class="timeline-track" id="timelineTrack"></div><div class="timeline-head" id="timelineHead"></div></div>
       </div>
       <div class="transport-side">
@@ -338,7 +338,6 @@
 </dialog>
 
 <div class="menu" id="menu" role="menu" hidden></div>
-<div class="toasts" id="toasts" aria-live="polite"></div>
 <input id="projectFileInput" type="file" accept=".mvsproj,.json,application/json" multiple hidden>
 <input id="documentFileInput" type="file" accept=".txt,.doc,.docx,.md,text/plain,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document" hidden>
 <input id="mediaFileInput" type="file" accept="audio/*,.mp3,.wav,.m4a,.aac,.ogg,.flac,.wma,.opus" multiple hidden>

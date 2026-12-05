@@ -1,6 +1,6 @@
 {
   "name": "microsoft-voice-studio",
-  "version": "4.4.1",
+  "version": "4.4.2",
   "private": true,
   "type": "module",
   "description": "声序：英语听力对话与朗读稿配音工作台（Windows 便携版）",
@@ -8,6 +8,7 @@
     "build:icon": "node scripts/generate-icon.mjs",
     "build:web": "node scripts/build-web.mjs",
     "build:portable": "node scripts/build-portable.mjs",
+    "build:installer": "node scripts/build-installer.mjs",
     "build": "npm run build:web && npm run build:portable",
     "test": "node --test tests/*.test.mjs"
   },
