@@ -10,7 +10,7 @@ import WordExtractor from "word-extractor";
 import { createSpeechService, SAMPLE_RATE, SpeechError, writeAtomic } from "./speech.js";
 import { createRenderer, runFfmpeg } from "./export.js";
 
-export const VERSION = "5.0.0";
+export const VERSION = "5.0.1";
 const APP_ROOT = path.resolve(process.env.MVS_APP_ROOT || process.cwd());
 const DATA_ROOT = path.resolve(process.env.MVS_DATA_ROOT || path.join(process.env.LOCALAPPDATA || os.tmpdir(), "MicrosoftVoiceStudio"));
 const MEDIA_ROOT = path.join(DATA_ROOT, "media");
@@ -250,53 +250,83 @@ function defaultExportDirectory() {
   }
   return path.join(DATA_ROOT, "exports");
 }
-function pickFolder(initial) {
-  if (process.platform !== "win32") return Promise.resolve({ supported: false });
+/** Run a Windows Forms dialog in PowerShell and return what it printed (UTF-8), trimmed; "" when cancelled. */
+function windowsDialog(lines, env = {}) {
   const script = [
     "Add-Type -AssemblyName System.Windows.Forms",
-    "$d = New-Object System.Windows.Forms.FolderBrowserDialog",
-    "$d.Description = '选择导出文件夹'",
-    "$d.ShowNewFolderButton = $true",
-    `$d.SelectedPath = [Environment]::GetEnvironmentVariable('VS_INITIAL')`,
-    "$owner = New-Object System.Windows.Forms.Form -Property @{TopMost=$true}",
-    "if ($d.ShowDialog($owner) -eq 'OK') { [Console]::OutputEncoding = [Text.Encoding]::UTF8; Write-Output $d.SelectedPath }",
+    ...lines,
   ].join("; ");
   return new Promise((resolve, reject) => {
-    const child = spawn("powershell.exe", ["-NoProfile", "-STA", "-ExecutionPolicy", "Bypass", "-Command", script], { windowsHide: true, env: { ...process.env, VS_INITIAL: initial || "" } });
+    const child = spawn("powershell.exe", ["-NoProfile", "-STA", "-ExecutionPolicy", "Bypass", "-Command", script], { windowsHide: true, env: { ...process.env, ...env } });
     let out = "";
     child.stdout.on("data", (chunk) => { out += chunk.toString("utf8"); });
     child.on("error", reject);
-    child.on("close", () => resolve({ supported: true, path: out.trim() }));
+    child.on("close", () => resolve(out.trim()));
   });
 }
-function saveProjectAs({ filename = "听力稿件.mvsproj", content = "", path: previous = "" } = {}) {
+const DIALOG_OWNER = "$owner = New-Object System.Windows.Forms.Form -Property @{TopMost=$true}";
+const UTF8_OUT = "[Console]::OutputEncoding = [Text.Encoding]::UTF8";
+const PROJECT_FILE = /\.(mvsproj|json)$/i;
+
+function pickFolder(initial) {
   if (process.platform !== "win32") return Promise.resolve({ supported: false });
+  return windowsDialog([
+    "$d = New-Object System.Windows.Forms.FolderBrowserDialog",
+    "$d.Description = '选择导出文件夹'",
+    "$d.ShowNewFolderButton = $true",
+    "$d.SelectedPath = [Environment]::GetEnvironmentVariable('VS_INITIAL')",
+    DIALOG_OWNER,
+    `if ($d.ShowDialog($owner) -eq 'OK') { ${UTF8_OUT}; Write-Output $d.SelectedPath }`,
+  ], { VS_INITIAL: initial || "" }).then((picked) => ({ supported: true, path: picked }));
+}
+function projectFolder(previous) {
+  return previous && fs.existsSync(path.dirname(previous)) ? path.dirname(previous) : path.join(os.homedir(), "Documents");
+}
+/**
+ * 保存: with direct and the file it was saved to or opened from, writes that file in place, as Word does.
+ * 另存为 (or a draft never saved, or a file whose folder is gone): asks where with the Windows save dialog.
+ */
+async function saveProjectAs({ filename = "听力稿件.mvsproj", content = "", path: previous = "", direct = false } = {}) {
   if (typeof content !== "string" || !content.trim().startsWith("{")) throw new Error("工程内容无效");
-  const initialDir = previous && fs.existsSync(path.dirname(previous)) ? path.dirname(previous) : path.join(os.homedir(), "Documents");
-  const script = [
-    "Add-Type -AssemblyName System.Windows.Forms",
+  previous = typeof previous === "string" ? previous.trim() : "";
+  if (direct && previous && path.isAbsolute(previous) && PROJECT_FILE.test(previous) && fs.existsSync(path.dirname(previous))) {
+    writeAtomic(previous, content);
+    return { supported: true, path: previous, direct: true };
+  }
+  if (process.platform !== "win32") return { supported: false };
+  let target = await windowsDialog([
     "$d = New-Object System.Windows.Forms.SaveFileDialog",
     "$d.Filter = '声序工程 (*.mvsproj)|*.mvsproj|JSON (*.json)|*.json'",
     "$d.FileName = [Environment]::GetEnvironmentVariable('VS_NAME')",
     "$d.InitialDirectory = [Environment]::GetEnvironmentVariable('VS_DIR')",
     "$d.OverwritePrompt = $true",
-    "$owner = New-Object System.Windows.Forms.Form -Property @{TopMost=$true}",
-    "if ($d.ShowDialog($owner) -eq 'OK') { [Console]::OutputEncoding = [Text.Encoding]::UTF8; Write-Output $d.FileName }",
-  ].join("; ");
-  return new Promise((resolve, reject) => {
-    const child = spawn("powershell.exe", ["-NoProfile", "-STA", "-ExecutionPolicy", "Bypass", "-Command", script], {
-      windowsHide: true, env: { ...process.env, VS_NAME: path.basename(previous || filename), VS_DIR: initialDir },
-    });
-    let out = "";
-    child.stdout.on("data", (chunk) => { out += chunk.toString("utf8"); });
-    child.on("error", reject);
-    child.on("close", () => {
-      let target = out.trim();
-      if (!target) return resolve({ supported: true, path: "" });
-      if (!/\.(mvsproj|json)$/i.test(target)) target += ".mvsproj";
-      try { writeAtomic(target, content); resolve({ supported: true, path: target }); } catch (error) { reject(error); }
-    });
-  });
+    DIALOG_OWNER,
+    `if ($d.ShowDialog($owner) -eq 'OK') { ${UTF8_OUT}; Write-Output $d.FileName }`,
+  ], { VS_NAME: path.basename(previous || filename), VS_DIR: projectFolder(previous) });
+  if (!target) return { supported: true, path: "" };
+  if (!PROJECT_FILE.test(target)) target += ".mvsproj";
+  writeAtomic(target, content);
+  return { supported: true, path: target };
+}
+/** 打开工程文件 with the Windows open dialog, so that 保存 can later write back to the same file. */
+async function openProjects({ near = "" } = {}) {
+  if (process.platform !== "win32") return { supported: false, files: [] };
+  const picked = await windowsDialog([
+    "$d = New-Object System.Windows.Forms.OpenFileDialog",
+    "$d.Filter = '声序工程 (*.mvsproj)|*.mvsproj|JSON (*.json)|*.json|所有文件 (*.*)|*.*'",
+    "$d.Multiselect = $true",
+    "$d.InitialDirectory = [Environment]::GetEnvironmentVariable('VS_DIR')",
+    DIALOG_OWNER,
+    `if ($d.ShowDialog($owner) -eq 'OK') { ${UTF8_OUT}; $d.FileNames | ForEach-Object { Write-Output $_ } }`,
+  ], { VS_DIR: projectFolder(typeof near === "string" ? near : "") });
+  const files = [];
+  for (const file of picked.split(/\r?\n/).map((line) => line.trim()).filter(Boolean).slice(0, 30)) {
+    try {
+      if (fs.statSync(file).size > 64 * 1024 * 1024) throw new Error("文件过大，不像是声序工程");
+      files.push({ path: file, name: path.basename(file), content: fs.readFileSync(file, "utf8") });
+    } catch (error) { files.push({ path: file, name: path.basename(file), error: error.message }); }
+  }
+  return { supported: true, files };
 }
 function reveal(target) {
   if (!target || !fs.existsSync(target)) throw new Error("文件不存在，可能已被移动");
@@ -391,7 +421,7 @@ async function handleApi(request, response, url) {
     return sendJson(response, 200, {
       platform: "windows-portable", version: VERSION, provider: azure ? "azure" : "edge", engines: [azure ? "azure" : "edge", "espeak-ng"],
       dataRoot: DATA_ROOT, defaultExportDirectory: defaultExportDirectory(), os: process.platform,
-      features: { streaming: true, folderExport: true, pickFolder: process.platform === "win32", saveDialog: process.platform === "win32", subtitles: true },
+      features: { streaming: true, folderExport: true, pickFolder: process.platform === "win32", saveDialog: process.platform === "win32", openDialog: process.platform === "win32", subtitles: true },
     });
   }
   if (route === "POST /api/voices") return sendJson(response, 200, await speech.voices());
@@ -453,6 +483,7 @@ async function handleApi(request, response, url) {
   }
   if (route === "POST /api/system/pick-folder") { const payload = await readJson(request); return sendJson(response, 200, await pickFolder(payload.initial)); }
   if (route === "POST /api/system/save-project") return sendJson(response, 200, await saveProjectAs(await readJson(request)));
+  if (route === "POST /api/system/open-project") return sendJson(response, 200, await openProjects(await readJson(request)));
   if (route === "POST /api/system/reveal") { const payload = await readJson(request); reveal(String(payload.path || "")); return sendJson(response, 200, { ok: true }); }
   if (route === "POST /api/system/check-folder") {
     const payload = await readJson(request);

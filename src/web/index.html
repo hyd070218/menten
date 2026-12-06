@@ -16,22 +16,25 @@
       <button class="icon-btn ghost sidebar-collapse" id="collapseSidebar" title="收起侧栏" aria-label="收起侧栏" data-icon="panel"></button>
     </div>
     <button class="btn new-project" id="newProject"><span data-icon="plus"></span>新建稿件<kbd>Ctrl N</kbd></button>
-    <div class="side-section">
-      <div class="side-label">打开的稿件</div>
-      <nav class="project-list" id="projectList" aria-label="打开的稿件"></nav>
-      <button class="side-link" id="openProject"><span data-icon="folder"></span>打开工程文件…</button>
-    </div>
-    <div class="side-section">
-      <div class="side-label">素材</div>
-      <button class="side-link" id="openCueLibrary"><span data-icon="bell"></span>提示音库</button>
-      <button class="side-link" id="openMusicLibrary"><span data-icon="music"></span>音乐库</button>
-      <button class="side-link" id="openTemplates"><span data-icon="layout"></span>考试模板</button>
+    <div class="side-scroll">
+      <div class="side-section side-projects">
+        <div class="side-label">打开的稿件</div>
+        <nav class="project-list" id="projectList" aria-label="打开的稿件"></nav>
+        <button class="side-link" id="openProject" title="打开 .mvsproj 工程文件（Ctrl+O）"><span data-icon="folder"></span>打开工程文件…<kbd>Ctrl O</kbd></button>
+        <button class="side-link" id="saveProjectAsLink" title="把当前稿件另存为新的工程文件（Ctrl+Shift+S）"><span data-icon="save"></span>另存为…<kbd>Ctrl Shift S</kbd></button>
+      </div>
+      <div class="side-section">
+        <div class="side-label">素材</div>
+        <button class="side-link" id="openCueLibrary"><span data-icon="bell"></span>提示音库</button>
+        <button class="side-link" id="openMusicLibrary"><span data-icon="music"></span>音乐库</button>
+        <button class="side-link" id="openTemplates"><span data-icon="layout"></span>考试模板</button>
+      </div>
     </div>
     <div class="side-bottom">
       <button class="side-link" id="openDisplay"><span data-icon="sun"></span>显示</button>
       <button class="side-link" id="openHelp"><span data-icon="help"></span>快捷键与帮助</button>
       <button class="engine-health" id="engineHealth" type="button" title="在线语音连接状态 · 点击查看或重新连接"><i></i><span>正在连接</span></button>
-      <div class="version" id="versionLabel">v5.0.0</div>
+      <div class="version" id="versionLabel">v5.0.1</div>
     </div>
   </aside>
 
@@ -48,6 +51,7 @@
           <button data-engine="offline" aria-pressed="false" title="离线机械音色，用于校对脚本和停顿"><span data-icon="offline"></span>离线校听</button>
         </div>
         <button class="btn" id="playAll" title="从头试听整稿（F5；Shift+F5 从当前行）"><span data-icon="play"></span>试听整稿</button>
+        <button class="btn save-btn" id="saveBtn" title="保存工程文件（Ctrl+S）"><i class="unsaved-dot" hidden></i><span data-icon="save"></span>保存</button>
         <button class="btn primary" id="exportBtn" title="导出音频（Ctrl+E）"><span data-icon="export"></span>导出</button>
         <button class="icon-btn ghost show-inspector" id="expandInspector" title="显示 / 收起右侧属性栏（Ctrl+Alt+B）" aria-label="属性栏" aria-pressed="true" data-icon="panelRight"></button>
       </div>

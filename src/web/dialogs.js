@@ -1,7 +1,7 @@
 import { $, el, escapeHtml, fmtTime, toast, confirmDialog, wireDialog } from "./dom.js";
 import { icon } from "./icons.js";
 import { api } from "./api.js";
-import { state, tab, project, commit, setPref, voiceForSegment, addSpeaker, NARRATOR, flushSave, rememberMedia } from "./store.js";
+import { state, tab, project, commit, setPref, voiceForSegment, addSpeaker, NARRATOR, flushSave, scheduleSave, emit, rememberMedia } from "./store.js";
 import { getVoice } from "./voice-model.js";
 import { buildExamPreset, createBeep, createMusic, createSilence, estimateProjectSeconds, normalizeBed } from "../shared/project.js";
 import { openDisplayFonts, renderFontFields } from "./fonts.js";
@@ -443,7 +443,7 @@ const SHORTCUTS = [
   ["写稿", [["Enter", "下一句（对话里自动换人，朗读段落里同一人续读）"], ["Shift Enter", "句内换行"], ["Tab / Shift Tab", "切换说话人"], ["Ctrl 1…9", "指定第 N 个角色"], ["W: / M: / 人名:", "行首输入即可识别角色"], ["Backspace（行首）", "与上一句合并"], ["Alt Enter", "在当前句下方插入一句"], ["Alt Shift Enter", "在当前句上方插入一句（第一句前也可以）"], ["Alt ↑ / ↓", "上移 / 下移"], ["Ctrl D", "复制当前句"], ["Ctrl Shift K", "删除当前句"]]],
   ["选择与排序", [["点小方框", "勾选这一句（可多选）"], ["按住小方框向下拖", "连续勾选多句"], ["Shift 点小方框 / 行号", "选中一段"], ["Shift ↑ / ↓（行首 / 行尾）", "把选择扩到上一句 / 下一句"], ["拖动行号", "调整顺序（选中多句时一起移动）"], ["Ctrl A（未在输入时）", "全选"], ["Esc", "取消选择"]]],
   ["试听与导出", [["Ctrl Enter", "试听当前句"], ["空格", "播放 / 暂停（不在输入时）"], ["F5", "从头试听整稿"], ["Shift F5", "从当前句开始播放"], ["Esc", "停止播放"], ["Ctrl E", "导出音频"]]],
-  ["稿件", [["Ctrl N", "新建稿件"], ["Ctrl O", "打开工程文件"], ["Ctrl S", "保存工程文件（.mvsproj）"], ["Ctrl Shift V", "粘贴整稿"], ["Ctrl Shift B", "插入上次用的提示音"], ["Ctrl Shift P", "插入作答留白"], ["Ctrl Z / Ctrl Y", "撤销 / 重做"], ["Ctrl F", "查找台词"], ["Ctrl H", "查找与替换（如把 Tom 全部换成 Jack）"]]],
+  ["稿件", [["Ctrl N", "新建稿件"], ["Ctrl O", "打开工程文件"], ["Ctrl S", "保存（存过的工程直接存回原文件）"], ["Ctrl Shift S", "另存为新的工程文件"], ["Ctrl Shift V", "粘贴整稿"], ["Ctrl Shift B", "插入上次用的提示音"], ["Ctrl Shift P", "插入作答留白"], ["Ctrl Z / Ctrl Y", "撤销 / 重做"], ["Ctrl F", "查找台词"], ["Ctrl H", "查找与替换（如把 Tom 全部换成 Jack）"]]],
   ["窗口", [["Ctrl B", "收起 / 展开左侧栏"], ["Ctrl Alt B", "收起 / 展开右侧属性栏"], ["拖动属性栏左边缘", "调宽或调窄属性栏（双击恢复）"]]],
 ];
 export function openHelp() {
@@ -481,28 +481,44 @@ export function openDisplay() {
 }
 
 // ---- project files ------------------------------------------------------------------------------------
-export async function saveProjectFile() {
-  const target = project();
+/**
+ * 保存 (Ctrl+S): a draft saved to, or opened from, a .mvsproj file is written straight back to it, as in Word;
+ * a draft that has no file yet, and 另存为 (Ctrl+Shift+S), ask where with the Windows save dialog.
+ */
+export async function saveProjectFile({ saveAs = false } = {}) {
+  const current = tab();
+  if (!current) return false;
   await flushSave();
+  const target = current.project;
+  const stamp = target.updatedAt;
   const content = JSON.stringify({ ...target, schema: "microsoft-voice-studio/v3", app: "声序", appVersion: state.info?.version || "" }, null, 2);
   const filename = `${safeFilename(target.name, "听力稿件")}.mvsproj`;
+  const saved = (filePath, fileName) => {
+    if (filePath) current.filePath = filePath;
+    current.fileName = fileName;
+    current.dirty = current.project.updatedAt !== stamp; // edits made while the dialog was open are still unsaved
+    scheduleSave();
+    emit("tabs");
+    emit("save", state.saveState);
+  };
   if (state.info?.features?.saveDialog) {
     try {
-      const result = await api.saveProjectAs({ filename, content, path: tab().filePath || "" });
-      if (result.path) {
-        tab().filePath = result.path; tab().fileName = result.path.split(/[\\/]/).pop(); tab().dirty = false;
-        ctx.renderTabs();
-        toast(`已保存 ${tab().fileName}`, { detail: result.path });
-      }
-      return;
-    } catch (error) { toast(error.message, { error: true }); return; }
+      const result = await api.saveProjectAs({ filename, content, path: current.filePath || "", direct: !saveAs && Boolean(current.filePath) });
+      if (!result.path) return false; // dialog cancelled
+      saved(result.path, result.path.split(/[\\/]/).pop());
+      if (result.direct) toast(`已保存 ${current.fileName}`, { detail: result.path });
+      else toast(`已保存 ${current.fileName}`, { detail: result.path, actions: [{ label: "打开文件夹", run: () => api.reveal(result.path).catch((error) => toast(error.message, { error: true })) }] });
+      return true;
+    } catch (error) {
+      toast(`保存失败：${error.message}`, { error: true, actions: saveAs ? [] : [{ label: "另存为…", run: () => saveProjectFile({ saveAs: true }) }] });
+      return false;
+    }
   }
   const blob = new Blob([content], { type: "application/json" });
   const link = el("a", { href: URL.createObjectURL(blob), download: filename });
   document.body.append(link); link.click(); link.remove();
   setTimeout(() => URL.revokeObjectURL(link.href), 5000);
-  tab().dirty = false;
-  tab().fileName = filename;
-  ctx.renderTabs();
+  saved("", filename);
   toast(`已保存 ${filename}`, { detail: "文件在浏览器的下载目录中" });
+  return true;
 }

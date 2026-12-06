@@ -1,4 +1,4 @@
-import { $, el, debounce, toast, openMenu, closeMenu, confirmDialog, fmtTime } from "./dom.js";
+import { $, el, debounce, toast, openMenu, closeMenu, confirmDialog, fmtTime, initDialogScroll } from "./dom.js";
 import { loadIcons, setIcon } from "./icons.js";
 import { api } from "./api.js";
 import {
@@ -72,6 +72,7 @@ function renderTabs() {
   host.textContent = "";
   for (const item of state.tabs) {
     const name = el("span", { class: "name", text: item.project.name || "未命名" });
+    if (hasUnsavedFile(item)) name.append(el("i", { class: "unsaved", title: "有改动还没存入工程文件（Ctrl+S 保存）", text: "•" }));
     const close = el("button", { class: "icon-btn ghost small close", type: "button", title: "关闭", "aria-label": `关闭 ${item.project.name}`, html: "" });
     setIcon(close, "close");
     const button = el("div", { class: `project-item${item.id === state.activeId ? " active" : ""}`, role: "button", tabindex: "0", title: item.filePath || item.project.name }, [name, close]);
@@ -85,7 +86,10 @@ async function requestClose(id) {
   const item = state.tabs.find((entry) => entry.id === id);
   if (!item) return;
   if (item.project.segments.length && item.dirty) {
-    const ok = await confirmDialog({ title: `关闭「${item.project.name}」？`, body: "关闭后它会从左侧列表中移除。如需保留，请先按 Ctrl+S 保存为工程文件。", ok: "关闭", danger: true });
+    const body = item.filePath || item.fileName
+      ? `「${item.fileName}」里还没有最近的改动。关闭后它会从左侧列表中移除；如需保留改动，请先点右上角「保存」（Ctrl+S）。`
+      : "这份稿件还没有保存成工程文件。关闭后它会从左侧列表中移除；如需保留，请先点右上角「保存」（Ctrl+S）。";
+    const ok = await confirmDialog({ title: `关闭「${item.project.name}」？`, body, ok: "关闭", danger: true });
     if (!ok) return;
   }
   closeTab(id);
@@ -117,11 +121,26 @@ const renderStats = debounce(() => {
   $("durationEstimate").textContent = `约 ${fmtTime(target.segments.length ? estimateProjectSeconds(target) : 0)}`;
   renderRateButton();
 }, 120);
+/** A draft that belongs to a .mvsproj file and has changes not yet written to it. */
+function hasUnsavedFile(item) { return Boolean((item.filePath || item.fileName) && item.dirty); }
+let unsavedMarks = "";
 function renderSaveState() {
   const value = state.saveState;
+  const current = tab();
+  const unsaved = hasUnsavedFile(current);
   const node = $("saveState");
-  node.textContent = value === "saving" ? "正在保存…" : value === "error" ? "自动保存失败" : tab().filePath ? `已保存 · ${tab().fileName}` : "已自动保存";
+  node.textContent = value === "saving" ? "正在保存…" : value === "error" ? "自动保存失败"
+    : current.filePath || current.fileName ? (unsaved ? `已自动保存 · 改动未存入 ${current.fileName}` : `已保存 · ${current.fileName}`) : "已自动保存";
+  node.title = current.filePath || "";
   node.classList.toggle("dirty", value === "error");
+  const button = $("saveBtn");
+  button.querySelector(".unsaved-dot").hidden = !unsaved;
+  button.title = current.filePath
+    ? `保存到 ${current.filePath}（Ctrl+S）${unsaved ? "\n有改动还没存入这个文件" : ""}\n另存为：Ctrl+Shift+S`
+    : "保存为工程文件 .mvsproj（Ctrl+S），可以备份，或拷到别的电脑继续编辑";
+  // The • after a draft's name in the list.
+  const marks = state.tabs.map((item) => (hasUnsavedFile(item) ? 1 : 0)).join("");
+  if (marks !== unsavedMarks) { unsavedMarks = marks; renderTabs(); }
 }
 
 on("change", ({ kind, ids, history } = {}) => {
@@ -613,18 +632,40 @@ $("documentFileInput").addEventListener("change", async () => {
   const text = await readDocument(file);
   if (text != null) callback(text);
 });
-async function openProjectFiles(files) {
+/** Open project files: { name, text, path } (path is known when Windows' open dialog was used, so 保存 can write back). */
+function openProjectEntries(entries) {
   let opened = 0;
-  for (const file of files) {
+  for (const entry of entries) {
     try {
-      const data = JSON.parse(await file.text());
+      if (entry.error) throw new Error(entry.error);
+      const already = entry.path && state.tabs.find((item) => item.filePath && item.filePath.toLowerCase() === entry.path.toLowerCase());
+      if (already) { switchTab(already.id); toast(`「${entry.name}」已经打开了`); continue; }
+      const data = JSON.parse(entry.text);
       const projectData = data.project && data.project.segments ? data.project : data;
+      if (!Array.isArray(projectData?.segments)) throw new Error("这不是声序的工程文件");
       migrateProject(projectData);
-      openTab(projectData, { fileName: file.name });
+      openTab(projectData, { fileName: entry.name, filePath: entry.path || "" });
       opened += 1;
-    } catch (error) { toast(`无法打开 ${file.name}：${error.message}`, { error: true }); }
+    } catch (error) { toast(`无法打开 ${entry.name}：${error.message}`, { error: true }); }
   }
-  if (opened) toast(`已打开 ${opened} 个工程`);
+  if (opened) toast(opened === 1 ? `已打开 ${entries.find((entry) => !entry.error)?.name || "工程"}` : `已打开 ${opened} 个工程`);
+}
+async function openProjectFiles(files) {
+  const entries = [];
+  for (const file of files) {
+    try { entries.push({ name: file.name, text: await file.text(), path: "" }); }
+    catch (error) { entries.push({ name: file.name, error: error.message }); }
+  }
+  openProjectEntries(entries);
+}
+/** 打开工程文件 (Ctrl+O): the Windows open dialog in the desktop app, the browser's file picker elsewhere. */
+async function openProjectDialog() {
+  if (!state.info?.features?.openDialog) { $("projectFileInput").click(); return; }
+  try {
+    const result = await api.openProjects({ near: tab()?.filePath || "" });
+    if (!result.supported) { $("projectFileInput").click(); return; }
+    openProjectEntries((result.files || []).map((file) => ({ name: file.name, text: file.content, path: file.path, error: file.error })));
+  } catch (error) { toast(`无法打开工程文件：${error.message}`, { error: true }); }
 }
 $("projectFileInput").addEventListener("change", () => {
   const files = [...($("projectFileInput").files || [])];
@@ -641,7 +682,9 @@ function newProject(mode) {
 // ---- wiring -----------------------------------------------------------------------------------------------
 function wire() {
   $("newProject").addEventListener("click", () => newProject());
-  $("openProject").addEventListener("click", () => $("projectFileInput").click());
+  $("openProject").addEventListener("click", openProjectDialog);
+  $("saveProjectAsLink").addEventListener("click", () => saveProjectFile({ saveAs: true }));
+  $("saveBtn").addEventListener("click", () => saveProjectFile());
   $("openCueLibrary").addEventListener("click", () => openLibrary("cue"));
   $("openMusicLibrary").addEventListener("click", () => openLibrary("music"));
   $("openTemplates").addEventListener("click", openTemplates);
@@ -801,8 +844,8 @@ function onGlobalKey(event) {
   if (mod && !event.altKey) {
     if (key === "z" && (!typing || inScript)) { event.preventDefault(); return doUndo(event.shiftKey ? 1 : -1); }
     if (key === "y" && (!typing || inScript)) { event.preventDefault(); return doUndo(1); }
-    if (key === "s") { event.preventDefault(); return saveProjectFile(); }
-    if (key === "o") { event.preventDefault(); return $("projectFileInput").click(); }
+    if (key === "s") { event.preventDefault(); return saveProjectFile({ saveAs: event.shiftKey }); }
+    if (key === "o") { event.preventDefault(); return openProjectDialog(); }
     if (key === "n") { event.preventDefault(); return newProject(); }
     if (key === "e") { event.preventDefault(); return exporting() ? null : openExport(); }
     if (key === "f") { event.preventDefault(); $("findInput").focus(); $("findInput").select(); return; }
@@ -931,6 +974,7 @@ async function boot() {
   initDialogs(ctx);
   initFonts(ctx);
   initRateDialog(ctx);
+  initDialogScroll();
   wire();
   try { state.info = await api.info(); } catch { state.info = null; }
   $("versionLabel").textContent = `v${state.info?.version || "4"}`;

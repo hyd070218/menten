@@ -28,6 +28,8 @@
   --radius-sm: 7px;
   --radius: 10px;
   --radius-lg: 14px;
+  /* Tallest a dialog may be: the window minus a small margin. */
+  --dialog-max: calc(100vh - 24px);
   --font-ui: "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, "Microsoft YaHei UI", "Microsoft YaHei", "PingFang SC", sans-serif;
   --font-serif: "Georgia", "Iowan Old Style", "Cambria", "Noto Serif SC", "Source Han Serif SC", "SimSun", "Microsoft YaHei UI", serif;
   --font-script: var(--font-serif);
@@ -168,10 +170,14 @@ input[type="range"] { accent-color: var(--accent); width: 100%; height: 18px; ma
 .brand-name { font: 600 19px/1 var(--font-serif); letter-spacing: .06em; flex: 1; }
 .new-project { justify-content: flex-start; width: 100%; height: 36px; }
 .new-project kbd { margin-left: auto; }
-.side-section { display: grid; gap: 2px; min-height: 0; }
-.side-section:first-of-type { flex: 1; }
+.sidebar > * { flex: none; }
+/* Drafts and tools scroll between the 新建 button and the bottom row, so nothing is cut off on a short window. */
+.sidebar > .side-scroll { flex: 1 1 auto; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 14px; margin: 0 -6px; padding: 0 6px; }
+.side-section { display: grid; gap: 2px; }
+.side-link kbd { margin-left: auto; font-size: 10.5px; opacity: 0; transition: opacity .12s; }
+.side-link:hover kbd, .side-link:focus-visible kbd { opacity: 1; }
 .side-label { font-size: 11.5px; color: var(--text-3); font-weight: 600; padding: 6px 8px 4px; letter-spacing: .04em; }
-.project-list { display: grid; gap: 1px; overflow-y: auto; max-height: calc(100vh - 470px); min-height: 40px; align-content: start; }
+.project-list { display: grid; gap: 1px; overflow-y: auto; max-height: max(108px, calc(100vh - 520px)); min-height: 40px; align-content: start; }
 .project-item {
   display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 4px; height: 34px; padding: 0 4px 0 10px;
   border-radius: var(--radius-sm); color: var(--text-2); border: 0; background: transparent; text-align: left; width: 100%;
@@ -214,6 +220,8 @@ input[type="range"] { accent-color: var(--accent); width: 100%; height: 18px; ma
 .dot-sep { opacity: .6; }
 .save-state.dirty { color: var(--warn); }
 .top-actions { display: flex; align-items: center; gap: 10px; }
+.save-btn { position: relative; }
+.save-btn .unsaved-dot { position: absolute; top: 5px; right: 5px; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 2px var(--surface); }
 
 /* The property pane: --inspector-w is the user's dragged width; never more than 46% of the space. */
 .body { --insp: 316px; --insp-w: min(var(--inspector-w, var(--insp)), 46%); position: relative; display: grid; grid-template-columns: minmax(0, 1fr) var(--insp-w); min-height: 0; }
@@ -589,12 +597,20 @@ button.chip:hover { color: var(--text); background: var(--press); }
 .draft-lines li.repeat-note svg { width: 13px; height: 13px; }
 
 /* ---------- dialogs ---------- */
-.dialog { border: 0; padding: 0; background: transparent; color: var(--text); max-width: min(760px, 94vw); width: 760px; max-height: 88vh; overflow: visible; }
+.dialog { border: 0; padding: 0; background: transparent; color: var(--text); max-width: min(760px, 94vw); width: 760px; max-height: var(--dialog-max); overflow: visible; }
 .dialog.narrow { width: 520px; }
 .dialog::backdrop { background: var(--scrim); backdrop-filter: blur(1.5px); }
 .dialog[open] { animation: pop .16s cubic-bezier(.2, .8, .2, 1); }
 @keyframes pop { from { transform: translateY(6px) scale(.985); opacity: 0; } }
-.dialog-card { background: var(--bg); border: 1px solid var(--line); border-radius: var(--radius-lg); box-shadow: var(--shadow-lg); display: grid; max-height: 88vh; grid-template-rows: auto; overflow: hidden; }
+.dialog-card { background: var(--bg); border: 1px solid var(--line); border-radius: var(--radius-lg); box-shadow: var(--shadow-lg); display: flex; flex-direction: column; max-height: var(--dialog-max); min-height: 0; overflow: hidden; }
+/* The title and the buttons at the bottom always stay in view; the part between them scrolls when the window is short
+   (small screens, 125 % / 150 % display scaling). */
+.dialog-card > * { flex: none; }
+.dialog-card > :is(.form-grid, .confirm-body, .help-body, .rate-dialog, .voice-list, .media-list, .font-list) { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+.dialog-card > .dialog-head { position: relative; z-index: 1; transition: box-shadow .15s; }
+.dialog-card > :is(.dialog-foot, .media-foot) { position: relative; z-index: 1; transition: box-shadow .15s; }
+.dialog-card.scrolled > .dialog-head { box-shadow: 0 1px 0 var(--line), 0 6px 10px -8px rgba(0, 0, 0, .28); }
+.dialog-card.more-below > :is(.dialog-foot, .media-foot) { box-shadow: 0 -8px 12px -8px rgba(0, 0, 0, .28); }
 .dialog-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; padding: 20px 22px 10px; }
 .dialog-foot { display: flex; align-items: center; gap: 10px; padding: 12px 22px 16px; border-top: 1px solid var(--line); background: var(--surface); }
 .form-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px 16px; padding: 8px 22px 20px; }
@@ -614,7 +630,7 @@ button.chip:hover { color: var(--text); background: var(--press); }
 .confirm-body ul { margin: 8px 0 0; padding-left: 18px; }
 
 .voice-dialog { width: 820px; }
-.voice-dialog .dialog-card { grid-template-rows: auto auto auto auto minmax(0, 1fr) auto; height: min(760px, 88vh); }
+.voice-dialog .dialog-card { height: min(760px, var(--dialog-max)); }
 .voice-top { display: flex; gap: 10px; padding: 0 22px 10px; align-items: center; }
 .chip-row { display: flex; gap: 6px; padding: 0 22px 10px; flex-wrap: wrap; }
 .chip-row .chip { height: 28px; padding: 0 12px; border-radius: 14px; cursor: pointer; border: 1px solid var(--line); background: var(--surface); font-size: 12.5px; }
@@ -654,7 +670,7 @@ button.chip:hover { color: var(--text); background: var(--press); }
 .kbd-hint { font-size: 12px; }
 
 .dialog.wide { width: 880px; max-width: min(880px, 95vw); }
-.media-dialog .dialog-card { grid-template-rows: auto auto auto minmax(0, 1fr) auto; height: min(720px, 88vh); }
+.media-dialog .dialog-card { height: min(720px, var(--dialog-max)); }
 .media-toolbar { display: flex; align-items: center; gap: 10px; padding: 0 22px 10px; flex-wrap: wrap; }
 .media-toolbar .find { width: 200px; background: var(--surface); border-color: var(--line-strong); }
 .media-toolbar .segmented .count { margin-left: 3px; color: var(--text-3); font-variant-numeric: tabular-nums; }
@@ -726,7 +742,7 @@ body.file-drag::after {
   border: 2px dashed var(--accent); border-radius: var(--radius-lg); background: color-mix(in srgb, var(--bg) 82%, transparent); color: var(--accent);
   font-size: 15px; font-weight: 600; pointer-events: none; backdrop-filter: blur(2px);
 }
-.help-body { padding: 0 22px 22px; overflow-y: auto; max-height: 70vh; display: grid; grid-template-columns: 1fr 1fr; gap: 18px 28px; }
+.help-body { padding: 0 22px 22px; overflow-y: auto; display: grid; grid-template-columns: 1fr 1fr; gap: 18px 28px; }
 .help-body h3 { margin: 0 0 8px; font-size: 12px; color: var(--text-3); font-weight: 600; letter-spacing: .04em; }
 .help-body dl { margin: 0; display: grid; grid-template-columns: auto 1fr; gap: 7px 14px; align-items: center; font-size: 13px; }
 .help-body dt { white-space: nowrap; }
@@ -802,9 +818,9 @@ body.file-drag::after {
   line-height: 1.6; font-weight: 400; font-family: var(--font-script);
 }
 .dialog.font-dialog { width: 600px; }
-.font-dialog .dialog-card { display: flex; flex-direction: column; max-height: min(720px, 86vh); }
+.font-dialog .dialog-card { max-height: min(720px, var(--dialog-max)); }
 .font-toolbar { display: flex; align-items: center; gap: 14px; padding: 4px 22px 12px; }
-.font-list { flex: 1; min-height: 240px; overflow: auto; padding: 0 12px 12px; border-top: 1px solid var(--line); }
+.font-list { flex: 1; min-height: min(240px, 30vh); overflow: auto; padding: 0 12px 12px; border-top: 1px solid var(--line); }
 .font-group { position: sticky; top: 0; z-index: 1; padding: 12px 10px 6px; font-size: 12px; font-weight: 600; color: var(--text-3); background: var(--surface); }
 .font-row {
   display: grid; gap: 3px; width: 100%; padding: 9px 12px; text-align: left; border: 1px solid transparent; border-radius: var(--radius-sm);

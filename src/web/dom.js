@@ -153,6 +153,39 @@ export function wireDialog(dialog) {
   });
 }
 
+/**
+ * Every dialog keeps its title and buttons in view and scrolls the part in between (see .dialog-card in app.css).
+ * This adds the cues: a shadow under the title once scrolled, and one above the buttons while more is below.
+ * The wheel over a focused number box scrolls the dialog instead of changing the number.
+ */
+const SCROLL_BODY = ".form-grid, .confirm-body, .help-body, .rate-dialog, .voice-list, .media-list, .font-list";
+export function initDialogScroll() {
+  for (const dialog of document.querySelectorAll("dialog.dialog")) {
+    const card = dialog.querySelector(".dialog-card");
+    const body = card && [...card.children].find((child) => child.matches(SCROLL_BODY));
+    if (!body) continue;
+    let frame = 0;
+    const update = () => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => {
+        card.classList.toggle("scrolled", body.scrollTop > 1);
+        card.classList.toggle("more-below", body.scrollTop + body.clientHeight < body.scrollHeight - 2);
+      });
+    };
+    body.addEventListener("scroll", update, { passive: true });
+    new ResizeObserver(update).observe(body);
+    // Opening, and content filled in or shown/hidden while open (e.g. the 采样率 field).
+    new MutationObserver(() => { if (dialog.open) update(); }).observe(dialog, { attributes: true, attributeFilter: ["open", "hidden"], childList: true, subtree: true });
+    dialog.addEventListener("wheel", (event) => {
+      const target = event.target;
+      if (target instanceof HTMLInputElement && target.type === "number" && document.activeElement === target) target.blur();
+    }, { passive: true });
+  }
+  window.addEventListener("resize", () => {
+    for (const dialog of document.querySelectorAll("dialog.dialog[open]")) dialog.querySelector(SCROLL_BODY)?.dispatchEvent(new Event("scroll"));
+  });
+}
+
 export function confirmDialog({ title, body, ok = "确定", cancel = "取消", danger = false }) {
   const dialog = $("confirmDialog");
   $("confirmTitle").textContent = title;

@@ -45,4 +45,5 @@ export const api = {
   reveal: (path) => request("POST", "/api/system/reveal", { path }),
   checkFolder: (path) => request("POST", "/api/system/check-folder", { path }),
   saveProjectAs: (payload) => request("POST", "/api/system/save-project", payload),
+  openProjects: (payload = {}) => request("POST", "/api/system/open-project", payload),
 };

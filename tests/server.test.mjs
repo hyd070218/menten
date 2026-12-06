@@ -173,3 +173,22 @@ test("background music loops without a gap", { timeout: 120_000 }, async () => {
   assert.ok(quietest > 30, `quietest quarter second ${quietest.toFixed(1)} dB`);
 });
 
+
+test("保存 writes a project file in place; 另存为 needs the Windows dialog", async () => {
+  const file = path.join(dataRoot, "工程", "对话.mvsproj");
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const content = JSON.stringify({ name: "对话", segments: [] });
+  const saved = await call("POST", "/api/system/save-project", { filename: "对话.mvsproj", content, path: file, direct: true });
+  assert.equal(saved.status, 200);
+  assert.deepEqual(saved.body, { supported: true, path: file, direct: true });
+  assert.equal(fs.readFileSync(file, "utf8"), content);
+  // Only project files, only absolute paths, and only into a folder that still exists.
+  for (const target of [path.join(dataRoot, "工程", "notes.txt"), "relative.mvsproj", path.join(dataRoot, "gone", "x.mvsproj")]) {
+    const reply = await call("POST", "/api/system/save-project", { filename: "x.mvsproj", content, path: target, direct: true });
+    if (process.platform !== "win32") assert.equal(reply.body.supported, false);
+    assert.equal(fs.existsSync(target), false);
+  }
+  const bad = await call("POST", "/api/system/save-project", { filename: "x.mvsproj", content: "not json", path: file, direct: true });
+  assert.notEqual(bad.status, 200);
+  if (process.platform !== "win32") assert.equal((await call("POST", "/api/system/open-project", {})).body.supported, false);
+});
