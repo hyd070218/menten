@@ -64,7 +64,7 @@ export function initComposer(context) {
 }
 
 const draft = () => tab().draft;
-export const composerOpen = () => !$("composer").hidden;
+export const composerOpen = () => !$("composer").hidden && !$("composer").classList.contains("closing");
 const analysisOptions = (d = draft()) => ({
   mode: d.mode || "auto", split: d.split || "paragraph", count: d.count || 6, cleanup: d.cleanup !== false,
   include: d.include || [], overrides: d.overrides || {}, renames: d.renames || {}, repeatBlocks: d.repeat !== false,
@@ -77,15 +77,22 @@ export function openComposer(text = null) {
   if (!d.mode) d.mode = "auto";
   $("draftText").value = d.text || "";
   syncControls();
-  $("composer").hidden = false;
-  $("drawerScrim").hidden = false;
+  clearTimeout(closingTimer);
+  for (const id of ["composer", "drawerScrim"]) { $(id).classList.remove("closing"); $(id).hidden = false; }
   refresh();
   requestAnimationFrame(() => $("draftText").focus());
 }
+// The drawer slides back out before it is hidden; opening it again meanwhile keeps it.
+let closingTimer = 0;
 export function closeComposer() {
   if (ctx.player.scope === "draft") ctx.player.stop();
-  $("composer").hidden = true;
-  $("drawerScrim").hidden = true;
+  if ($("composer").hidden) return;
+  const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  for (const id of ["composer", "drawerScrim"]) $(id).classList.add("closing");
+  clearTimeout(closingTimer);
+  closingTimer = setTimeout(() => {
+    for (const id of ["composer", "drawerScrim"]) { $(id).hidden = true; $(id).classList.remove("closing"); }
+  }, reduced ? 0 : 200);
 }
 
 export function loadText(text) {

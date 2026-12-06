@@ -1,4 +1,4 @@
-import { $, el, debounce, toast, openMenu, closeMenu, confirmDialog, fmtTime, initDialogScroll } from "./dom.js";
+import { $, el, debounce, toast, openMenu, closeMenu, confirmDialog, fmtTime, initDialogScroll, initSegmentedThumbs } from "./dom.js";
 import { loadIcons, setIcon } from "./icons.js";
 import { api } from "./api.js";
 import {
@@ -19,7 +19,8 @@ import { initVoicePicker, openVoicePicker } from "./voice-picker.js";
 import { initFonts, scriptFontStack } from "./fonts.js";
 import { initRateDialog, openRateDialog, renderRateButton } from "./rate.js";
 import { initComposer, openComposer, closeComposer, composerOpen, addDraft, previewText, highlightDraft } from "./composer.js";
-import { initDialogs, openExport, openLibrary, openTemplates, openHelp, openDisplay, makeCue, saveProjectFile, exporting, loadLibrary, libraryItem, mediaSegment, defaultCue, setBed, uploadFiles } from "./dialogs.js";
+import { initGuide, openHelp, maybeWelcome } from "./guide.js";
+import { initDialogs, openExport, openLibrary, openTemplates, openDisplay, makeCue, saveProjectFile, exporting, loadLibrary, libraryItem, mediaSegment, defaultCue, setBed, uploadFiles } from "./dialogs.js";
 import { setCueFactory } from "./ops.js";
 import { BED_LEVELS, bedGainDb, createMusic } from "../shared/project.js";
 import { migrateProject, estimateProjectSeconds } from "../shared/project.js";
@@ -684,8 +685,9 @@ $("projectFileInput").addEventListener("change", () => {
   $("projectFileInput").value = "";
   openProjectFiles(files);
 });
-function newProject(mode) {
+function newProject(mode, name = "") {
   const base = blankProject(mode || project()?.settings.scriptMode || "dialogue", state.prefs.lastAccent);
+  if (name) { base.name = name; base.settings.outputName = name; }
   ensureSpeakerForNewProject(base, base.settings.scriptMode);
   openTab(base);
   requestAnimationFrame(() => $("quickStart").focus());
@@ -701,7 +703,7 @@ function wire() {
   $("openMusicLibrary").addEventListener("click", () => openLibrary("music"));
   $("openTemplates").addEventListener("click", openTemplates);
   $("openDisplay").addEventListener("click", openDisplay);
-  $("openHelp").addEventListener("click", openHelp);
+  $("openHelp").addEventListener("click", () => openHelp());
   $("collapseSidebar").addEventListener("click", () => setSidebarShown(false));
   $("expandSidebar").addEventListener("click", () => setSidebarShown(!sidebarShown()));
   $("expandInspector").addEventListener("click", () => setInspectorShown(!inspectorShown()));
@@ -986,7 +988,9 @@ async function boot() {
   initDialogs(ctx);
   initFonts(ctx);
   initRateDialog(ctx);
+  initGuide({ ...ctx, newProject, inspectorShown, setSidebarShown, sidebarShown, sample: SAMPLE_DIALOGUE });
   initDialogScroll();
+  initSegmentedThumbs();
   watchScriptToolbar();
   wire();
   try { state.info = await api.info(); } catch { state.info = null; }
@@ -996,6 +1000,7 @@ async function boot() {
   applyDisplay();
   renderAll();
   if (!project().segments.length) $("quickStart").focus();
+  maybeWelcome();
   api.warm();
   renderBed();
   loadLibrary().then(() => {

@@ -38,7 +38,10 @@ export function renderScript() {
   const current = tab();
   const target = current.project;
   const container = $("script");
-  if (renderedTab !== current.id) { container.textContent = ""; rows.clear(); renderedTab = current.id; }
+  // Lines added to the script on screen ease in; a draft that is switched to or opened appears at once.
+  const sameTab = renderedTab === current.id;
+  if (!sameTab) { container.textContent = ""; rows.clear(); renderedTab = current.id; }
+  const created = [];
   const find = current.ui.find.trim();
   let previous = null;
   let matches = 0;
@@ -47,7 +50,7 @@ export function renderScript() {
   target.segments.forEach((segment, index) => {
     let row = rows.get(segment.id);
     if (row && row.dataset.type !== segment.type) { row.remove(); row = null; }
-    if (!row) { row = createRow(segment); rows.set(segment.id, row); }
+    if (!row) { row = createRow(segment); rows.set(segment.id, row); created.push(row); }
     updateRow(row, segment, index, target);
     const visible = !find || matchesSegment(segment, find);
     row.hidden = !visible;
@@ -59,6 +62,7 @@ export function renderScript() {
     seen.add(segment.id);
   });
   for (const [id, row] of rows) if (!seen.has(id)) { row.remove(); rows.delete(id); }
+  if (sameTab && created.length && created.length <= 20) for (const row of created) easeIn(row);
   const empty = !target.segments.length;
   $("emptyState").hidden = !empty;
   $("addLine").hidden = empty || Boolean(find);
@@ -67,6 +71,12 @@ export function renderScript() {
   if (find) $("findBarText").textContent = matches ? `“${find}”：找到 ${matches} 项，其余已暂时隐藏` : `没有找到“${find}”`;
   if (!nativeSizing) requestAnimationFrame(() => { for (const row of container.children) { const area = row.querySelector("textarea"); if (area) autoGrow(area); } });
   renderSelection();
+}
+
+function easeIn(row) {
+  row.classList.add("enter");
+  const done = (event) => { if (event.target === row) { row.classList.remove("enter"); row.removeEventListener("animationend", done); } };
+  row.addEventListener("animationend", done);
 }
 
 function createRow(segment) {

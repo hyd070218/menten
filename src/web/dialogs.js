@@ -1,4 +1,4 @@
-import { $, el, escapeHtml, fmtTime, toast, confirmDialog, wireDialog } from "./dom.js";
+import { $, el, fmtTime, toast, confirmDialog, wireDialog } from "./dom.js";
 import { icon } from "./icons.js";
 import { api } from "./api.js";
 import { state, tab, project, commit, setPref, voiceForSegment, addSpeaker, NARRATOR, flushSave, scheduleSave, emit, rememberMedia } from "./store.js";
@@ -13,7 +13,7 @@ let job = null;
 
 export function initDialogs(context) {
   ctx = context;
-  for (const id of ["mediaDialog", "helpDialog", "displayDialog", "templateDialog", "exportDialog"]) wireDialog($(id));
+  for (const id of ["mediaDialog", "displayDialog", "templateDialog", "exportDialog"]) wireDialog($(id));
   // export
   $("exportFormat").addEventListener("change", () => { syncExportFields(); syncPreset(); });
   for (const id of ["exportBitrate", "exportSampleRate", "exportQuality"]) $(id).addEventListener("change", syncPreset);
@@ -439,38 +439,15 @@ function insertTemplate() {
 }
 
 // ---- help & display -------------------------------------------------------------------------------------
-const SHORTCUTS = [
+// The 关于与帮助 window itself is in guide.js; these are its 快捷键 page.
+export const SHORTCUTS = [
   ["写稿", [["Enter", "下一句（对话里自动换人，朗读段落里同一人续读）"], ["Shift Enter", "句内换行"], ["Tab / Shift Tab", "切换说话人"], ["Ctrl 1…9", "指定第 N 个角色"], ["W: / M: / 人名:", "行首输入即可识别角色"], ["Backspace（行首）", "与上一句合并"], ["Alt Enter", "在当前句下方插入一句"], ["Alt Shift Enter", "在当前句上方插入一句（第一句前也可以）"], ["Alt ↑ / ↓", "上移 / 下移"], ["Ctrl D", "复制当前句"], ["Ctrl Shift K", "删除当前句"]]],
   ["选择与排序", [["点小方框", "勾选这一句（可多选）"], ["按住小方框向下拖", "连续勾选多句"], ["Shift 点小方框 / 行号", "选中一段"], ["Shift ↑ / ↓（行首 / 行尾）", "把选择扩到上一句 / 下一句"], ["拖动行号", "调整顺序（选中多句时一起移动）"], ["Ctrl A（未在输入时）", "全选"], ["Esc", "取消选择"]]],
   ["试听与导出", [["Ctrl Enter", "试听当前句"], ["空格", "播放 / 暂停（不在输入时）"], ["F5", "从头试听整稿"], ["Shift F5", "从当前句开始播放"], ["Esc", "停止播放"], ["Ctrl E", "导出音频"]]],
   ["稿件", [["Ctrl N", "新建稿件"], ["Ctrl O", "打开工程文件"], ["Ctrl S", "保存（存过的工程直接存回原文件）"], ["Ctrl Shift S", "另存为新的工程文件"], ["Ctrl Shift V", "粘贴整稿"], ["Ctrl Shift B", "插入上次用的提示音"], ["Ctrl Shift P", "插入作答留白"], ["Ctrl Z / Ctrl Y", "撤销 / 重做"], ["Ctrl F", "查找台词"], ["Ctrl H", "查找与替换（如把 Tom 全部换成 Jack）"]]],
-  ["窗口", [["Ctrl B", "收起 / 展开左侧栏"], ["Ctrl Alt B", "收起 / 展开右侧属性栏"], ["拖动属性栏左边缘", "调宽或调窄属性栏（双击恢复）"]]],
+  ["窗口", [["Ctrl B", "收起 / 展开左侧栏"], ["Ctrl Alt B", "收起 / 展开右侧属性栏"], ["拖动属性栏左边缘", "调宽或调窄属性栏（双击恢复）"], ["F1", "关于与帮助（使用指引、手册、快捷键）"]]],
+  ["使用指引中", [["→ / ←", "下一步 / 上一步"], ["Esc", "退出指引"]]],
 ];
-export function openHelp() {
-  $("helpVersion").textContent = `声序 ${state.info?.version || ""} · 稿件自动保存在便携目录 UserData 中`;
-  const body = $("helpBody");
-  body.textContent = "";
-  for (const [title, list] of SHORTCUTS) {
-    const dl = el("dl");
-    for (const [key, text] of list) dl.append(el("dt", { html: key.split(" / ").map((part) => part.split(/(?<=\S) (?=\S)/).map((k) => `<kbd>${escapeHtml(k)}</kbd>`).join(" ")).join(" / ") }), el("dd", { text }));
-    body.append(el("section", {}, [el("h3", { text: title }), dl]));
-  }
-  body.append(el("ul", { class: "tips", html: [
-    "工具栏“插入”菜单顶部可以选“插在上方 / 插在下方”，没有选中句子时就是插在稿件开头 / 末尾；最近用过的提示音和音乐直接列在菜单里，点一下就插入。",
-    "在线语音断线或被拒绝时会自动重连、校准时间、更新客户端版本并换用备用通道重试；左下角状态点可以查看连接情况，也能手动“重新连接”。",
-    "没有网络时，切换到顶部的“离线校听”，用本机机械音检查脚本、角色和停顿。",
-    "已经试听过的句子会缓存在本机，导出时直接复用，整稿导出通常只需几秒。",
-    "考试音频常用做法：选中整段对话 → 选择栏里点“再读一遍”，即可得到“播放两遍”。",
-    "朗读与对话可以随时切换：工具栏的“听力对话 / 文章朗读”跟着光标所在的句子变化，点一下就决定接下来新加的句子怎么写（回车、“添加”按钮都照它来）。已写好的句子在右侧面板“写法”里改，选中几句后也可以点“改为朗读”或“两人轮流”。",
-    "语速、音调、音量：工具栏“语速”可以一次设置全部台词、某个角色或所选句子；单句在右侧面板里点常用值或直接输入数值（语速 -20 就是 0.8 倍速），↑↓ 微调。角色区右上角可切换美音 / 英音 / 普通话。",
-    "整稿不用整理格式：直接粘贴或把 Word / TXT 拖进窗口，说话人、题号、选项、答案与译文会自动识别；被略过的内容可以在下方逐条恢复。",
-    "把音频文件拖进窗口会上传到“我的上传”并插入到当前位置；工具栏“背景音乐”可为整稿垫乐，说话时自动压低。",
-    "选中提示音后，右侧面板的下拉框可以直接换成库里的任意提示音，选中即试听。",
-    "听力原文：导出时勾选“同时生成听力原文”，会在音频旁边生成 TXT（对话标 W: / M:）；也可以在右侧“稿件概览”点“复制听力原文”，直接粘贴到 Word。",
-    "右侧属性栏可以收起（Ctrl+Alt+B），拖动它的左边缘可以调宽；“显示”里可以把稿件宽度设为适中、宽或铺满窗口。",
-  ].map((tip) => `<li>${tip}</li>`).join("") }));
-  $("helpDialog").showModal();
-}
 export function openDisplay() {
   $("themeSelect").value = state.prefs.theme;
   $("fontSizeSelect").value = String(state.prefs.editorFontSize);

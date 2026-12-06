@@ -26,8 +26,11 @@ export const state = {
     exportDirectory: "", exportSubtitles: false, exportTranscript: false, sidebarHidden: false, inspectorHidden: false, inspectorWidth: 0, editorWidth: "wide", follow: true, speed: 1,
     defaultCue: "lib:ding-dong-soft", favoriteMedia: [], latinFont: "", cjkFont: "",
     recentCues: [], recentMusic: [], insertPlace: "after", exportPreset: "high",
+    guideSeen: false, toursDone: [],
   },
   saveState: "saved",
+  // Someone who used an earlier version (a workspace was saved before): offered the guide once, not shown it.
+  returning: false,
 };
 
 export const tab = () => state.tabs.find((item) => item.id === state.activeId) || state.tabs[0];
@@ -223,7 +226,10 @@ export async function loadWorkspace() {
     recentMusic: Array.isArray(prefs.recentMusic) ? prefs.recentMusic.filter((id) => typeof id === "string" && id).slice(0, RECENT_MEDIA) : [],
     insertPlace: prefs.insertPlace === "before" ? "before" : "after",
     exportPreset: ["standard", "high", "ultra", "lossless", "custom"].includes(prefs.exportPreset) ? prefs.exportPreset : "high",
+    guideSeen: Boolean(prefs.guideSeen),
+    toursDone: Array.isArray(prefs.toursDone) ? prefs.toursDone.filter((id) => typeof id === "string").slice(0, 30) : [],
   });
+  state.returning = Array.isArray(saved.tabs) && saved.tabs.length > 0;
   for (const entry of Array.isArray(saved.tabs) ? saved.tabs.slice(0, 30) : []) {
     try {
       const item = makeTab(entry.project, entry);

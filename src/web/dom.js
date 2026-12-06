@@ -74,6 +74,9 @@ export function toast(message, { detail = "", actions = [], error = false, timeo
   note.append(el("span", { class: "sn-text", text: detail ? `${message}　${detail}` : message }));
   for (const action of actions) note.append(el("button", { class: "sn-action", type: "button", text: action.label, onclick: () => { clear(); action.run(); } }));
   note.hidden = false;
+  note.classList.remove("enter");
+  void note.offsetWidth; // replay the entrance for a new message
+  note.classList.add("enter");
   clearTimeout(noteTimer);
   noteTimer = setTimeout(clear, timeout ?? (actions.length ? 20000 : error ? 15000 : 6000));
   return clear;
@@ -81,10 +84,16 @@ export function toast(message, { detail = "", actions = [], error = false, timeo
 
 // ---- popup menu ------------------------------------------------------------------------
 let menuCleanup = null;
+let menuHideTimer = 0;
 export function closeMenu() { if (menuCleanup) menuCleanup(); }
+/** Whether a popup menu is showing (and not on its way out). */
+export const menuOpen = () => { const menu = $("menu"); return Boolean(menu && !menu.hidden && !menu.classList.contains("closing")); };
 export function openMenu(anchor, items, { align = "start" } = {}) {
   closeMenu();
   const menu = $("menu");
+  clearTimeout(menuHideTimer);
+  menu.classList.remove("closing", "opening");
+  void menu.offsetWidth; // so the entrance plays again when one menu replaces another
   menu.innerHTML = "";
   for (const item of items) {
     if (item === "-") { menu.append(el("hr")); continue; }
@@ -119,9 +128,14 @@ export function openMenu(anchor, items, { align = "start" } = {}) {
   const width = menu.offsetWidth, height = menu.offsetHeight;
   let left = align === "end" ? rect.right - width : rect.left;
   let top = rect.bottom + 4;
-  if (top + height > innerHeight - 8) top = Math.max(8, rect.top - height - 4);
+  const above = top + height > innerHeight - 8;
+  if (above) top = Math.max(8, rect.top - height - 4);
   left = clamp(left, 8, innerWidth - width - 8);
   menu.style.left = `${left}px`; menu.style.top = `${top}px`;
+  // Grows out of the button it belongs to.
+  const originX = clamp((rect.left + rect.right) / 2 - left, 12, width - 12);
+  menu.style.transformOrigin = `${Math.round(originX)}px ${above ? "100%" : "0"}`;
+  menu.classList.add("opening");
   const buttons = [...menu.querySelectorAll("button:not([disabled])")];
   let index = -1;
   const onKey = (event) => {
@@ -137,7 +151,12 @@ export function openMenu(anchor, items, { align = "start" } = {}) {
   document.addEventListener("keydown", onKey, true);
   window.addEventListener("blur", closeMenu);
   menuCleanup = () => {
-    menu.hidden = true; menuCleanup = null;
+    menuCleanup = null;
+    // A short fade before it goes; a menu opened meanwhile cancels it.
+    menu.classList.remove("opening");
+    menu.classList.add("closing");
+    clearTimeout(menuHideTimer);
+    menuHideTimer = setTimeout(() => { menu.hidden = true; menu.classList.remove("closing"); }, matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : 110);
     document.removeEventListener("pointerdown", onDown, true);
     document.removeEventListener("keydown", onKey, true);
     window.removeEventListener("blur", closeMenu);
@@ -205,4 +224,33 @@ export function confirmDialog({ title, body, ok = "确定", cancel = "取消", d
 export function autoGrow(textarea) {
   textarea.style.height = "0px";
   textarea.style.height = `${textarea.scrollHeight}px`;
+}
+
+/**
+ * The pill of a .segmented switch slides to the chosen option instead of jumping there. Each switch gets one
+ * thumb that follows its button with aria-pressed="true" (set by whatever code owns the switch).
+ */
+export function initSegmentedThumbs(root = document) {
+  for (const group of root.querySelectorAll(".segmented")) {
+    if (group.querySelector(":scope > .seg-thumb")) continue;
+    const thumb = el("i", { class: "seg-thumb", "aria-hidden": "true" });
+    group.prepend(thumb);
+    group.classList.add("has-thumb");
+    let frame = 0;
+    const place = () => {
+      frame = 0;
+      const on = group.querySelector(':scope > button[aria-pressed="true"]');
+      if (!on || !on.offsetWidth) { thumb.style.opacity = "0"; return; }
+      const first = thumb.style.opacity !== "1"; // just shown: no slide from where it was last time
+      if (first) thumb.classList.add("still");
+      thumb.style.width = `${on.offsetWidth}px`;
+      thumb.style.transform = `translateX(${on.offsetLeft}px)`;
+      thumb.style.opacity = "1";
+      if (first) { void thumb.offsetWidth; thumb.classList.remove("still"); }
+    };
+    const schedule = () => { if (!frame) frame = requestAnimationFrame(place); };
+    new MutationObserver(schedule).observe(group, { attributes: true, attributeFilter: ["aria-pressed"], subtree: true, childList: true });
+    new ResizeObserver(schedule).observe(group);
+    place();
+  }
 }

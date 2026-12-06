@@ -32,9 +32,9 @@
     </div>
     <div class="side-bottom">
       <button class="side-link" id="openDisplay"><span data-icon="sun"></span>显示</button>
-      <button class="side-link" id="openHelp"><span data-icon="help"></span>快捷键与帮助</button>
+      <button class="side-link" id="openHelp" title="版本信息、使用指引、使用手册与快捷键（F1）"><span data-icon="help"></span>关于与帮助<kbd>F1</kbd></button>
       <button class="engine-health" id="engineHealth" type="button" title="在线语音连接状态 · 点击查看或重新连接"><i></i><span>正在连接</span></button>
-      <div class="version" id="versionLabel">v5.0.2</div>
+      <div class="version" id="versionLabel">v5.1.0</div>
     </div>
   </aside>
 
@@ -308,10 +308,22 @@
   </form>
 </dialog>
 
-<dialog id="helpDialog" class="dialog">
+<dialog id="helpDialog" class="dialog help-dialog" aria-labelledby="helpTitle">
   <div class="dialog-card">
-    <header class="dialog-head"><div><h2>快捷键与帮助</h2><p id="helpVersion"></p></div><button class="icon-btn ghost" data-close aria-label="关闭" data-icon="close"></button></header>
-    <div class="help-body" id="helpBody"></div>
+    <header class="dialog-head help-head">
+      <div class="help-brand">
+        <span class="help-logo" aria-hidden="true"><span class="brand-mark"><i></i><i></i><i></i><i></i></span></span>
+        <div><h2 id="helpTitle">关于与帮助</h2><p id="helpVersion"></p></div>
+      </div>
+      <button class="icon-btn ghost" data-close aria-label="关闭" data-icon="close"></button>
+    </header>
+    <div class="segmented help-tabs" role="tablist" aria-label="帮助内容" id="helpTabs">
+      <button type="button" role="tab" data-help-tab="guide" aria-pressed="true"><span data-icon="compass"></span>使用指引</button>
+      <button type="button" role="tab" data-help-tab="manual" aria-pressed="false"><span data-icon="book"></span>使用手册</button>
+      <button type="button" role="tab" data-help-tab="keys" aria-pressed="false"><span data-icon="keyboard"></span>快捷键</button>
+      <button type="button" role="tab" data-help-tab="about" aria-pressed="false"><span data-icon="info"></span>关于</button>
+    </div>
+    <div class="help-body" id="helpBody" role="tabpanel"></div>
   </div>
 </dialog>
 
