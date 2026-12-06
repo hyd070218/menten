@@ -207,6 +207,18 @@ const sidebarShown = () => (narrowQuery.matches ? $("app").classList.contains("s
 narrowQuery.addEventListener?.("change", () => { $("app").classList.remove("inspector-open", "sidebar-open"); applyDisplay(); });
 
 /** Drag the pane's left edge to make it wider or narrower (Office task-pane style); double-click resets. */
+/** Marks the script toolbar while it is stuck to the top of the scrolled script (for its divider line). */
+function watchScriptToolbar() {
+  const column = $("editorColumn");
+  const bar = $("scriptToolbar");
+  let frame = 0;
+  const update = () => {
+    frame = 0;
+    bar.classList.toggle("stuck", column.scrollTop > 0 && bar.getBoundingClientRect().top - column.getBoundingClientRect().top < 1);
+  };
+  column.addEventListener("scroll", () => { if (!frame) frame = requestAnimationFrame(update); }, { passive: true });
+  new ResizeObserver(update).observe(column);
+}
 function initInspectorResizer() {
   const handle = $("inspectorResizer");
   const MIN = 260, MAX = 560;
@@ -975,6 +987,7 @@ async function boot() {
   initFonts(ctx);
   initRateDialog(ctx);
   initDialogScroll();
+  watchScriptToolbar();
   wire();
   try { state.info = await api.info(); } catch { state.info = null; }
   $("versionLabel").textContent = `v${state.info?.version || "4"}`;

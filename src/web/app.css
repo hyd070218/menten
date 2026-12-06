@@ -286,10 +286,12 @@ body[data-editor-width="full"] .editor-inner { max-width: none; }
 .cast-add:hover { color: var(--accent); border-color: var(--accent); background: var(--accent-softer); }
 
 /* ---------- script toolbar ---------- */
+/* Stays at the top while the script scrolls, whole and on a solid background; a divider shows once it has stuck. */
 .script-toolbar {
-  position: sticky; top: -22px; z-index: 5; display: flex; align-items: center; gap: 2px; padding: 12px 0 10px; margin: 0 0 4px;
-  background: linear-gradient(var(--bg) 82%, transparent);
+  position: sticky; top: 0; z-index: 5; display: flex; align-items: center; gap: 2px; padding: 10px 0 8px; margin: 0 0 4px;
+  background: var(--bg); transition: box-shadow .15s;
 }
+.script-toolbar.stuck { box-shadow: 0 1px 0 var(--line), 0 10px 14px -12px rgba(0, 0, 0, .3); }
 /* Office-ribbon density: tools sit together next to the writing mode, find / undo / redo on the right. */
 .script-toolbar > .btn.ghost, .script-toolbar > .menu-wrap > .btn.ghost { padding: 0 9px; gap: 5px; }
 .script-toolbar > .icon-btn { width: 32px; }
