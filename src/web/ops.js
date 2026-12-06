@@ -77,6 +77,21 @@ function otherTalker(index, speaker, target) {
   const at = talkers.findIndex((entry) => entry.name === speaker);
   return talkers[(at + 1) % talkers.length]?.name || speaker;
 }
+/**
+ * Who says a new line written above `index` in `mode`: it follows the line before it as usual;
+ * above the first line, a dialogue turn goes to the other speaker of the line below.
+ */
+export function speakerAbove(index, target = project(), mode = target.settings.scriptMode) {
+  let before = index - 1;
+  while (before >= 0 && target.segments[before]?.type !== "speech") before -= 1;
+  if (before >= 0 || mode === "reading") return nextSpeaker(index - 1, target, mode);
+  let after = index;
+  while (after < target.segments.length && target.segments[after]?.type !== "speech") after += 1;
+  const below = target.segments[after];
+  if (!below || below.speaker === NARRATOR) return firstTalker(target);
+  return otherTalker(after, below.speaker, target) || firstTalker(target);
+}
+
 export function lastSpeakerBefore(index, target = project()) {
   for (let i = index; i >= 0; i -= 1) if (target.segments[i]?.type === "speech") return target.segments[i].speaker;
   return "";

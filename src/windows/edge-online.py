@@ -11,6 +11,7 @@ import asyncio
 import base64
 import json
 import os
+import re
 import sys
 import threading
 
@@ -19,7 +20,28 @@ from edge_tts.network import SSL_CTX
 
 # Include trusted enterprise / operating system CAs as well as certifi.
 SSL_CTX.load_default_certs()
-PROXY = os.environ.get("HTTPS_PROXY") or os.environ.get("https_proxy") or None
+# MVS_PROXY is the route the app chose ("" = direct); without it, the usual proxy variables apply.
+if "MVS_PROXY" in os.environ:
+    PROXY = os.environ["MVS_PROXY"] or None
+else:
+    PROXY = os.environ.get("HTTPS_PROXY") or os.environ.get("https_proxy") or None
+
+
+def apply_client_version(version):
+    """Present a newer Edge version when the app has moved to one (the service may refuse old ones)."""
+    from edge_tts import communicate, constants
+
+    if not version or not re.fullmatch(r"\d{2,4}\.\d+\.\d+\.\d+", version) or version == constants.CHROMIUM_FULL_VERSION:
+        return
+    old, new = constants.CHROMIUM_MAJOR_VERSION, version.split(".")[0]
+    communicate.SEC_MS_GEC_VERSION = f"2-{version}"
+    for headers in (constants.WSS_HEADERS, constants.VOICE_HEADERS):
+        for key in ("User-Agent", "Sec-CH-UA"):
+            if key in headers:
+                headers[key] = headers[key].replace(f"/{old}.", f"/{new}.").replace(f'v="{old}"', f'v="{new}"')
+
+
+apply_client_version(os.environ.get("MVS_EDGE_VERSION", ""))
 
 
 async def synthesize(options):

@@ -1,7 +1,7 @@
 import { $, el, escapeHtml, fmtTime, toast, confirmDialog, wireDialog } from "./dom.js";
 import { icon } from "./icons.js";
 import { api } from "./api.js";
-import { state, tab, project, commit, setPref, voiceForSegment, addSpeaker, NARRATOR, flushSave } from "./store.js";
+import { state, tab, project, commit, setPref, voiceForSegment, addSpeaker, NARRATOR, flushSave, rememberMedia } from "./store.js";
 import { getVoice } from "./voice-model.js";
 import { buildExamPreset, createBeep, createMusic, createSilence, estimateProjectSeconds, normalizeBed } from "../shared/project.js";
 import { openDisplayFonts, renderFontFields } from "./fonts.js";
@@ -15,7 +15,9 @@ export function initDialogs(context) {
   ctx = context;
   for (const id of ["mediaDialog", "helpDialog", "displayDialog", "templateDialog", "exportDialog"]) wireDialog($(id));
   // export
-  $("exportFormat").addEventListener("change", syncExportFields);
+  $("exportFormat").addEventListener("change", () => { syncExportFields(); syncPreset(); });
+  for (const id of ["exportBitrate", "exportSampleRate", "exportQuality"]) $(id).addEventListener("change", syncPreset);
+  $("exportPreset").addEventListener("click", (event) => { const button = event.target.closest("[data-preset]"); if (button) applyPreset(button.dataset.preset); });
   $("pickFolder").addEventListener("click", pickFolder);
   $("exportDialog").addEventListener("close", () => { if ($("exportDialog").returnValue === "ok") startExport(); });
   $("cancelExport").addEventListener("click", cancelExport);
@@ -36,6 +38,40 @@ export function initDialogs(context) {
 }
 
 // ---- export ----------------------------------------------------------------------------------
+// One click for the usual choices; the fields below stay editable. The online voice itself comes
+// from Microsoft at 24 kHz / 96 kbps at best, so every preset asks for that source.
+const EXPORT_PRESETS = {
+  standard: { format: "mp3", bitrate: 128, sampleRate: 0, quality: "high", note: "MP3 128 kbps：文件最小（1 分钟约 1 MB），适合微信、网盘发送。" },
+  high: { format: "mp3", bitrate: 192, sampleRate: 0, quality: "high", note: "MP3 192 kbps / 48 kHz：几乎所有播放器、广播系统都能直接播放，推荐日常使用。" },
+  ultra: { format: "mp3", bitrate: 320, sampleRate: 0, quality: "high", note: "MP3 320 kbps / 48 kHz：MP3 的最高规格，听感与无损基本没有差别，体积约为 WAV 的四分之一。" },
+  lossless: { format: "wav", bitrate: 320, sampleRate: 48000, quality: "high", note: "WAV 48 kHz / 16 bit：导出时不再压缩，适合后期剪辑、刻录光盘或交给广播站。文件较大（1 分钟约 5.5 MB）。" },
+};
+const SOURCE_NOTE = "微软免费在线语音提供的原声是 24 kHz / 96 kbps，导出格式再高也不会比原声更清晰，但能保证不再损失音质。";
+function presetFromFields() {
+  const format = $("exportFormat").value, bitrate = Number($("exportBitrate").value), rate = Number($("exportSampleRate").value), quality = $("exportQuality").value;
+  if (quality !== "high") return "";
+  if (format === "wav") return rate === 48000 ? "lossless" : "";
+  return Object.entries(EXPORT_PRESETS).find(([, preset]) => preset.format === "mp3" && preset.bitrate === bitrate)?.[0] || "";
+}
+function syncPreset() {
+  const current = presetFromFields();
+  for (const button of $("exportPreset").querySelectorAll("[data-preset]")) button.setAttribute("aria-checked", String(button.dataset.preset === current));
+  const offline = project()?.settings.speechMode === "offline";
+  $("exportPresetNote").textContent = current
+    ? `${EXPORT_PRESETS[current].note}${current === "ultra" || current === "lossless" ? SOURCE_NOTE : ""}`
+    : `自定义：${$("exportFormat").value === "wav" ? `WAV ${Number($("exportSampleRate").value) === 48000 ? "48" : "24"} kHz` : `MP3 ${$("exportBitrate").value} kbps`}${$("exportQuality").value === "standard" ? "，音源 48 kbps" : ""}。`;
+  if (offline) $("exportPresetNote").textContent += "（当前是离线校听模式，导出的是机械音。）";
+}
+function applyPreset(name) {
+  const preset = EXPORT_PRESETS[name];
+  if (!preset) return;
+  $("exportFormat").value = preset.format;
+  $("exportBitrate").value = String(preset.bitrate);
+  $("exportSampleRate").value = String(preset.sampleRate);
+  $("exportQuality").value = preset.quality;
+  syncExportFields();
+  syncPreset();
+}
 export function openExport() {
   const target = project();
   const settings = target.settings;
@@ -46,6 +82,8 @@ export function openExport() {
   $("exportBitrate").value = String([128, 192, 256, 320].includes(Number(settings.mp3Bitrate)) ? settings.mp3Bitrate : 192);
   $("exportSampleRate").value = String(Number(settings.sampleRate) === 48000 ? 48000 : 0);
   $("exportQuality").value = settings.speechQuality === "standard" ? "standard" : "high";
+  // A script that was never exported starts from the quality chosen last time.
+  if (!settings.exportPreset && EXPORT_PRESETS[state.prefs.exportPreset]) applyPreset(state.prefs.exportPreset);
   $("exportLeading").value = (Number(settings.leadingSilence) || 0) / 1000;
   $("exportTrailing").value = (Number(settings.trailingSilence) || 0) / 1000;
   $("exportNormalize").checked = settings.normalizeAudio !== false;
@@ -58,6 +96,7 @@ export function openExport() {
   $("exportEngineNote").style.color = offline ? "var(--warn)" : "";
   $("pickFolder").hidden = !state.info?.features?.pickFolder;
   syncExportFields();
+  syncPreset();
   $("exportDialog").returnValue = "";
   $("exportDialog").showModal();
   $("startExport").focus();
@@ -84,11 +123,13 @@ async function startExport() {
       mp3Bitrate: Number($("exportBitrate").value),
       sampleRate: Number($("exportSampleRate").value) === 48000 ? 48000 : 0,
       speechQuality: $("exportQuality").value === "standard" ? "standard" : p.settings.speechQuality === "standard" ? "ultra" : p.settings.speechQuality,
+      exportPreset: presetFromFields() || "custom",
       leadingSilence: Math.round(Math.max(0, Math.min(30, Number($("exportLeading").value) || 0)) * 1000),
       trailingSilence: Math.round(Math.max(0, Math.min(30, Number($("exportTrailing").value) || 0)) * 1000),
       normalizeAudio: $("exportNormalize").checked,
     });
   }, { kind: "settings" });
+  setPref("exportPreset", presetFromFields() || "custom");
   setPref("exportSubtitles", $("exportSubtitles").checked);
   setPref("exportTranscript", $("exportTranscript").checked);
   try {
@@ -191,11 +232,11 @@ export function defaultCue(extra = {}) {
   return item ? mediaSegment(item, "cue", { title: "提示音", ...extra }) : createBeep({ title: "提示音", ...extra });
 }
 
-let media = { kind: "cue", source: "builtin", group: "", query: "", target: null, purpose: "insert" };
+let media = { kind: "cue", source: "builtin", group: "", query: "", target: null, purpose: "insert", place: "after" };
 let mediaAudio = null;
 let playingId = "";
-export async function openLibrary(kind, targetId = null, { purpose = "insert", source = null } = {}) {
-  media = { ...media, kind: kind === "cue" ? "cue" : "music", target: targetId, purpose, group: "", query: "" };
+export async function openLibrary(kind, targetId = null, { purpose = "insert", source = null, place = "after" } = {}) {
+  media = { ...media, kind: kind === "cue" ? "cue" : "music", target: targetId, purpose, group: "", query: "", place: place === "before" ? "before" : "after" };
   if (source) media.source = source;
   $("mediaSearch").value = "";
   $("mediaTitle").textContent = purpose === "bed" ? "选择背景音乐" : targetId ? (media.kind === "cue" ? "更换提示音" : "更换音乐") : "素材库";
@@ -293,7 +334,7 @@ function mediaRow(item) {
     } }));
   }
   if (media.kind === "cue" && media.purpose === "insert" && !media.target && !isDefault) {
-    actions.append(el("button", { class: "btn small ghost", type: "button", title: "“插入 → 提示音”、考试模板和原文中的 [提示音] 都会使用它", text: "设为默认", onclick: (event) => { event.stopPropagation(); setPref("defaultCue", item.id); toast(`默认提示音：${itemTitle(item)}`); renderMedia(); } }));
+    actions.append(el("button", { class: "btn small ghost", type: "button", title: "“插入 → 提示音”、考试模板和原文中的 [提示音] 都会使用它", text: "设为默认", onclick: (event) => { event.stopPropagation(); rememberMedia("cue", item.id); toast(`默认提示音：${itemTitle(item)}`); renderMedia(); } }));
   }
   if (media.kind === "music" && media.purpose === "insert" && !media.target) {
     actions.append(el("button", { class: "btn small ghost", type: "button", title: "循环铺在整稿下面，说话时自动压低", html: `${icon("waves", 14)}背景音乐`, onclick: (event) => { event.stopPropagation(); setBed(item); } }));
@@ -313,7 +354,8 @@ function mediaRow(item) {
     actions.append(remove);
   }
   row.append(play, info, actions);
-  row.addEventListener("click", () => previewMedia(item, row));
+  // Clicking a row only picks it; sound plays from the ▶ button or the space bar.
+  row.addEventListener("click", () => row.focus());
   row.addEventListener("dblclick", () => useMedia(item));
   row.addEventListener("keydown", (event) => {
     if (event.target !== row) return;
@@ -352,13 +394,14 @@ export async function uploadFiles(files, kind = null) {
 function useMedia(item) {
   stopMediaPreview();
   if (media.purpose === "bed") { setBed(item); $("mediaDialog").close(); return; }
+  rememberMedia(media.kind, item.id);
   if (media.target) {
     const fields = mediaSegment(item, media.kind);
     commit((p) => {
       const segment = p.segments.find((s) => s.id === media.target);
       if (segment) Object.assign(segment, { mediaId: fields.mediaId, fileName: fields.fileName, sourceDuration: fields.sourceDuration, mime: fields.mime, size: fields.size, trimStart: 0, trimDuration: fields.trimDuration, gain: 0, fadeOut: fields.fadeOut });
     }, { kind: "line", ids: [media.target] });
-  } else ctx.insertSegments([mediaSegment(item, media.kind)]);
+  } else ctx.insertSegments([mediaSegment(item, media.kind)], { position: media.place });
   $("mediaDialog").close();
 }
 
@@ -397,10 +440,10 @@ function insertTemplate() {
 
 // ---- help & display -------------------------------------------------------------------------------------
 const SHORTCUTS = [
-  ["写稿", [["Enter", "下一句（对话里自动换人，朗读段落里同一人续读）"], ["Shift Enter", "句内换行"], ["Tab / Shift Tab", "切换说话人"], ["Ctrl 1…9", "指定第 N 个角色"], ["W: / M: / 人名:", "行首输入即可识别角色"], ["Backspace（行首）", "与上一句合并"], ["Alt ↑ / ↓", "上移 / 下移"], ["Ctrl D", "复制当前句"], ["Ctrl Shift K", "删除当前句"]]],
+  ["写稿", [["Enter", "下一句（对话里自动换人，朗读段落里同一人续读）"], ["Shift Enter", "句内换行"], ["Tab / Shift Tab", "切换说话人"], ["Ctrl 1…9", "指定第 N 个角色"], ["W: / M: / 人名:", "行首输入即可识别角色"], ["Backspace（行首）", "与上一句合并"], ["Alt Enter", "在当前句下方插入一句"], ["Alt Shift Enter", "在当前句上方插入一句（第一句前也可以）"], ["Alt ↑ / ↓", "上移 / 下移"], ["Ctrl D", "复制当前句"], ["Ctrl Shift K", "删除当前句"]]],
   ["选择与排序", [["点小方框", "勾选这一句（可多选）"], ["按住小方框向下拖", "连续勾选多句"], ["Shift 点小方框 / 行号", "选中一段"], ["Shift ↑ / ↓（行首 / 行尾）", "把选择扩到上一句 / 下一句"], ["拖动行号", "调整顺序（选中多句时一起移动）"], ["Ctrl A（未在输入时）", "全选"], ["Esc", "取消选择"]]],
   ["试听与导出", [["Ctrl Enter", "试听当前句"], ["空格", "播放 / 暂停（不在输入时）"], ["F5", "从头试听整稿"], ["Shift F5", "从当前句开始播放"], ["Esc", "停止播放"], ["Ctrl E", "导出音频"]]],
-  ["稿件", [["Ctrl N", "新建稿件"], ["Ctrl O", "打开工程文件"], ["Ctrl S", "保存工程文件（.mvsproj）"], ["Ctrl Shift V", "粘贴整稿"], ["Ctrl Shift B", "在当前句后插入提示音"], ["Ctrl Shift P", "在当前句后插入作答留白"], ["Ctrl Z / Ctrl Y", "撤销 / 重做"], ["Ctrl F", "查找台词"], ["Ctrl H", "查找与替换（如把 Tom 全部换成 Jack）"]]],
+  ["稿件", [["Ctrl N", "新建稿件"], ["Ctrl O", "打开工程文件"], ["Ctrl S", "保存工程文件（.mvsproj）"], ["Ctrl Shift V", "粘贴整稿"], ["Ctrl Shift B", "插入上次用的提示音"], ["Ctrl Shift P", "插入作答留白"], ["Ctrl Z / Ctrl Y", "撤销 / 重做"], ["Ctrl F", "查找台词"], ["Ctrl H", "查找与替换（如把 Tom 全部换成 Jack）"]]],
   ["窗口", [["Ctrl B", "收起 / 展开左侧栏"], ["Ctrl Alt B", "收起 / 展开右侧属性栏"], ["拖动属性栏左边缘", "调宽或调窄属性栏（双击恢复）"]]],
 ];
 export function openHelp() {
@@ -413,7 +456,8 @@ export function openHelp() {
     body.append(el("section", {}, [el("h3", { text: title }), dl]));
   }
   body.append(el("ul", { class: "tips", html: [
-    "在线语音遇到 403 时会自动切换到兼容通道重试同一个声音，无需任何操作。",
+    "工具栏“插入”菜单顶部可以选“插在上方 / 插在下方”，没有选中句子时就是插在稿件开头 / 末尾；最近用过的提示音和音乐直接列在菜单里，点一下就插入。",
+    "在线语音断线或被拒绝时会自动重连、校准时间、更新客户端版本并换用备用通道重试；左下角状态点可以查看连接情况，也能手动“重新连接”。",
     "没有网络时，切换到顶部的“离线校听”，用本机机械音检查脚本、角色和停顿。",
     "已经试听过的句子会缓存在本机，导出时直接复用，整稿导出通常只需几秒。",
     "考试音频常用做法：选中整段对话 → 选择栏里点“再读一遍”，即可得到“播放两遍”。",

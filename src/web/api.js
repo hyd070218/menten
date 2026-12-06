@@ -24,6 +24,7 @@ export const api = {
   info: () => request("GET", "/api/info"),
   voices: () => request("POST", "/api/voices", {}),
   status: () => request("GET", "/api/status"),
+  reconnect: () => request("POST", "/api/online/reconnect", {}),
   warm: () => request("POST", "/api/warm", {}).catch(() => {}),
   workspace: () => request("GET", "/api/workspace"),
   saveWorkspace: (payload) => request("PUT", "/api/workspace", payload),

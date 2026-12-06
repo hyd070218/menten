@@ -10,7 +10,7 @@ import WordExtractor from "word-extractor";
 import { createSpeechService, SAMPLE_RATE, SpeechError, writeAtomic } from "./speech.js";
 import { createRenderer, runFfmpeg } from "./export.js";
 
-export const VERSION = "4.4.2";
+export const VERSION = "5.0.0";
 const APP_ROOT = path.resolve(process.env.MVS_APP_ROOT || process.cwd());
 const DATA_ROOT = path.resolve(process.env.MVS_DATA_ROOT || path.join(process.env.LOCALAPPDATA || os.tmpdir(), "MicrosoftVoiceStudio"));
 const MEDIA_ROOT = path.join(DATA_ROOT, "media");
@@ -396,6 +396,7 @@ async function handleApi(request, response, url) {
   }
   if (route === "POST /api/voices") return sendJson(response, 200, await speech.voices());
   if (route === "GET /api/status") return sendJson(response, 200, speech.status());
+  if (route === "POST /api/online/reconnect") return sendJson(response, 200, await speech.reconnect());
   if (route === "POST /api/warm") { void speech.warm(); return sendJson(response, 200, { ok: true }); }
   if (route === "GET /api/workspace") {
     if (!fs.existsSync(WORKSPACE_FILE)) return sendJson(response, 200, {});

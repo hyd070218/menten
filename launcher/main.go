@@ -133,13 +133,15 @@ waitLoop:
 	}
 
 	width, height, area := initialWindowSize()
+	saved, found := loadWindowState(paths.dataRoot)
+	createWidth, createHeight := creationSize(saved, found, width, height, area)
 	w := webview2.NewWithOptions(webview2.WebViewOptions{
 		Debug:     false,
 		AutoFocus: true,
 		WindowOptions: webview2.WindowOptions{
 			Title:  appTitle,
-			Width:  uint(width),
-			Height: uint(height),
+			Width:  uint(createWidth),
+			Height: uint(createHeight),
 			IconId: 1,
 			Center: true,
 		},
@@ -150,9 +152,10 @@ waitLoop:
 	}
 	defer w.Destroy()
 	hwnd := uintptr(w.Window())
-	centerWindowInWorkArea(hwnd, width, height, area)
-	watchWindowDPI(hwnd)
+	centerWindowInWorkArea(hwnd, createWidth, createHeight, area)
 	w.SetSize(min(880, width), min(560, height), webview2.HintMin)
+	placeWindow(hwnd, saved, found, width, height, area)
+	watchWindowDPI(hwnd)
 	w.Navigate(url)
 	w.Run()
 }

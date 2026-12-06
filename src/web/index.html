@@ -30,8 +30,8 @@
     <div class="side-bottom">
       <button class="side-link" id="openDisplay"><span data-icon="sun"></span>显示</button>
       <button class="side-link" id="openHelp"><span data-icon="help"></span>快捷键与帮助</button>
-      <div class="engine-health" id="engineHealth"><i></i><span>正在连接</span></div>
-      <div class="version" id="versionLabel">v4.4.2</div>
+      <button class="engine-health" id="engineHealth" type="button" title="在线语音连接状态 · 点击查看或重新连接"><i></i><span>正在连接</span></button>
+      <div class="version" id="versionLabel">v5.0.0</div>
     </div>
   </aside>
 
@@ -281,10 +281,19 @@
       <div class="field span2"><span>保存到</span>
         <div class="folder-row"><input id="exportFolder" spellcheck="false" aria-label="导出文件夹"><button type="button" class="btn small" id="pickFolder">选择…</button></div>
       </div>
-      <label class="field">格式<select id="exportFormat"><option value="mp3">MP3</option><option value="wav">WAV 无损</option></select></label>
-      <label class="field" id="bitrateField">码率<select id="exportBitrate"><option value="128">128 kbps</option><option value="192">192 kbps</option><option value="256">256 kbps</option><option value="320">320 kbps</option></select></label>
-      <label class="field" id="sampleRateField" hidden>采样率<select id="exportSampleRate"><option value="0">24 kHz（原始）</option><option value="48000">48 kHz</option></select></label>
-      <label class="field">音源清晰度<select id="exportQuality"><option value="high">高清 · 96 kbps（推荐）</option><option value="standard">标准 · 48 kbps</option></select></label>
+      <div class="field span2"><span>音质</span>
+        <div class="quality-seg" id="exportPreset" role="radiogroup" aria-label="导出音质">
+          <button type="button" role="radio" data-preset="standard"><b>标准</b><small>MP3 128k</small></button>
+          <button type="button" role="radio" data-preset="high"><b>高清</b><small>MP3 192k · 推荐</small></button>
+          <button type="button" role="radio" data-preset="ultra"><b>极高</b><small>MP3 320k</small></button>
+          <button type="button" role="radio" data-preset="lossless"><b>无损</b><small>WAV 48 kHz</small></button>
+        </div>
+        <p class="quality-note" id="exportPresetNote"></p>
+      </div>
+      <label class="field">格式<select id="exportFormat"><option value="mp3">MP3</option><option value="wav">WAV（无损）</option></select></label>
+      <label class="field" id="bitrateField">码率<select id="exportBitrate"><option value="128">128 kbps</option><option value="192">192 kbps</option><option value="256">256 kbps</option><option value="320">320 kbps（最高）</option></select></label>
+      <label class="field" id="sampleRateField" hidden>采样率<select id="exportSampleRate"><option value="0">24 kHz（与音源相同）</option><option value="48000">48 kHz（通用）</option></select></label>
+      <label class="field">在线语音音源<select id="exportQuality"><option value="high">最高 · 24 kHz / 96 kbps</option><option value="standard">普通 · 24 kHz / 48 kbps</option></select></label>
       <label class="field">开头静音 (秒)<input id="exportLeading" type="number" min="0" max="30" step="0.1"></label>
       <label class="field">结尾静音 (秒)<input id="exportTrailing" type="number" min="0" max="30" step="0.1"></label>
       <label class="check span2"><input id="exportNormalize" type="checkbox">统一响度（-16 LUFS，适合播放器和广播）</label>

@@ -59,10 +59,19 @@ func handleWindowDPI(hwnd, message, wp, lp, subclassID, refData uintptr) uintptr
 	const (
 		wmDPIChanged  = 0x02E0
 		wmNCDestroy   = 0x0082
+		wmDestroy     = 0x0002
+		wmEndSession  = 0x0016
 		swpNoZOrder   = 0x0004
 		swpNoActivate = 0x0010
 	)
 	switch message {
+	case wmDestroy:
+		saveWindowState(hwnd)
+	case wmEndSession:
+		// Windows is shutting down or signing out: the window may never see WM_DESTROY.
+		if wp != 0 {
+			saveWindowState(hwnd)
+		}
 	case wmDPIChanged:
 		// Windows supplies a screen-coordinate rectangle for the new scale.
 		// Resizing also triggers go-webview2's existing WM_SIZE handler.

@@ -1,7 +1,7 @@
 import { $, el, escapeHtml, fmtSeconds, openMenu, toast, autoGrow, confirmDialog } from "./dom.js";
 import { icon } from "./icons.js";
 import { state, tab, project, commit, castInfo, castEntry, speakerColor, addSpeaker, emit, NARRATOR } from "./store.js";
-import { nextSpeaker, segmentFlow, lineDefaults, makeLine, speakerPrefix, analyzeDraft, unitsToSegments, duplicateSegments, joinText } from "./ops.js";
+import { nextSpeaker, speakerAbove, segmentFlow, lineDefaults, makeLine, speakerPrefix, analyzeDraft, unitsToSegments, duplicateSegments, joinText } from "./ops.js";
 import { describeAnalysis } from "../shared/script-analyzer.js";
 import { splitSpeechAt, matchesSegment } from "../shared/editing.js";
 import { BEEP_PRESETS } from "../shared/beeps.js";
@@ -408,7 +408,7 @@ function onKeyDown(event) {
     if (edge) { event.preventDefault(); return extendSelection(index, key === "ArrowUp" ? -1 : 1); }
   }
   if (event.altKey && (key === "ArrowUp" || key === "ArrowDown")) { event.preventDefault(); return moveLines(selectedIds(), key === "ArrowUp" ? -1 : 1); }
-  if (event.altKey && key === "Enter") { event.preventDefault(); return insertAfter(index); }
+  if (event.altKey && key === "Enter") { event.preventDefault(); return event.shiftKey ? insertBefore(index) : insertAfter(index); }
   if (mod && (key === "d" || key === "D")) { event.preventDefault(); return duplicateLines(selectedIds()); }
   if (mod && event.shiftKey && (key === "k" || key === "K")) { event.preventDefault(); return deleteLines(selectedIds()); }
   if (mod && /^[1-9]$/.test(key) && segment.type === "speech") {
@@ -491,6 +491,24 @@ export function insertAfter(index, overrides = null) {
   setCurrent(created.id, { focus: true, caret: "end" });
   return created;
 }
+/** Insert a new line above line `index` (above the first line too), in the current writing mode. */
+export function insertBefore(index, overrides = null) {
+  let created;
+  commit((p) => {
+    const at = Math.max(0, Math.min(index, p.segments.length));
+    const mode = writeMode();
+    created = overrides || makeLine(speakerAbove(at, p, mode), "", p, { flow: mode });
+    p.segments.splice(at, 0, created);
+  });
+  setCurrent(created.id, { focus: true, caret: "end" });
+  return created;
+}
+/** Insert a line next to line `index`: "before" puts it above, anything else below. */
+export function insertLine(index, place = "after") {
+  const count = project().segments.length;
+  if (place === "before") return insertBefore(index >= 0 ? index : 0);
+  return insertAfter(index >= 0 ? index : count - 1);
+}
 export function appendLine() {
   return insertAfter(project().segments.length - 1);
 }
@@ -498,10 +516,9 @@ export function insertSegments(segments, { position = "after" } = {}) {
   const current = tab();
   commit((p) => {
     let at = p.segments.length;
-    if (position === "after" && current.ui.current) {
-      const index = p.segments.findIndex((segment) => segment.id === current.ui.current);
-      if (index >= 0) at = index + 1;
-    }
+    const index = current.ui.current ? p.segments.findIndex((segment) => segment.id === current.ui.current) : -1;
+    if (position === "after" && index >= 0) at = index + 1;
+    if (position === "before") at = index >= 0 ? index : 0;
     if (position === "start") at = 0;
     p.segments.splice(at, 0, ...segments);
   });
@@ -563,10 +580,10 @@ export function alternateSpeakers(ids) {
 }
 
 /** Insert a passage paragraph or a dialogue turn after the current line, and keep writing in that mode. */
-export function insertFlow(kind) {
+export function insertFlow(kind, place = "after") {
   const index = project().segments.findIndex((segment) => segment.id === tab().ui.current);
   setWriteMode(kind);
-  return insertAfter(index >= 0 ? index : project().segments.length - 1);
+  return insertLine(index, place);
 }
 
 // ---- writing mode: what Enter and "添加" write next (follows the line the cursor is on) ----------------------
@@ -731,11 +748,9 @@ export function lineMenu(id, anchor) {
     { label: "从这里开始播放", icon: "play", hint: "Shift F5", run: () => ctx.playFrom(id) },
     speech ? { label: "这一句换个声音…", icon: "mic", run: () => ctx.pickLineVoice(id) } : null,
     "-",
+    { label: "在上方插入一句", icon: "insertAbove", hint: "Alt Shift Enter", run: () => insertBefore(index) },
     { label: "在下方插入一句", icon: "plus", hint: "Alt Enter", run: () => insertAfter(index) },
-    { label: "在下方插入朗读段落", icon: "book", run: () => insertFlow("reading") },
-    { label: "在下方插入对话", icon: "chat", run: () => insertFlow("dialogue") },
-    { label: "插入停顿", icon: "pauseGap", run: () => ctx.insertCue("silence", index) },
-    { label: "插入提示音", icon: "bell", run: () => ctx.insertCue("beep", index) },
+    { label: "插入停顿、提示音、音乐…", icon: "bell", run: () => ctx.insertMenu(anchor, { index, compact: true }) },
     "-",
     speech ? { label: ids.length > 1 ? `语速…（${ids.length} 句）` : "语速…", icon: "gauge", run: () => (ids.length > 1 ? ctx.openRateDialog("selected") : ctx.focusInspector("rate")) } : null,
     speech ? { label: ids.length > 1 ? "改为旁白朗读" : "改为旁白朗读这一句", icon: "book", run: () => readAsPassage(ids) } : null,

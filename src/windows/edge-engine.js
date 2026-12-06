@@ -9,23 +9,34 @@ import { secMsGecV2, SEC_MS_GEC_VERSION, TRUSTED_CLIENT_TOKEN, CHROMIUM_FULL_VER
 const BASE = "speech.platform.bing.com/consumer/speech/synthesize/readaloud";
 const WSS_URL = `wss://${BASE}/edge/v1?TrustedClientToken=${TRUSTED_CLIENT_TOKEN}`;
 const VOICES_URL = `https://${BASE}/voices/list?trustedclienttoken=${TRUSTED_CLIENT_TOKEN}`;
-const MAJOR = CHROMIUM_FULL_VERSION.split(".")[0];
-const BASE_HEADERS = {
-  "User-Agent": `Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${MAJOR}.0.0.0 Safari/537.36 Edg/${MAJOR}.0.0.0`,
+// The browser version the client presents. It starts at the version edge-tts 7.4.2 ships with and
+// can be moved to the current Edge release when the service starts refusing an old one.
+let clientVersion = CHROMIUM_FULL_VERSION;
+export const BUILTIN_CLIENT_VERSION = CHROMIUM_FULL_VERSION;
+export function getClientVersion() { return clientVersion; }
+export function setClientVersion(version) {
+  if (!/^\d{2,4}\.\d+\.\d+\.\d+$/.test(String(version || ""))) return false;
+  clientVersion = String(version);
+  return true;
+}
+const major = () => clientVersion.split(".")[0];
+const baseHeaders = () => ({
+  "User-Agent": `Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${major()}.0.0.0 Safari/537.36 Edg/${major()}.0.0.0`,
   "Accept-Encoding": "gzip, deflate, br, zstd",
   "Accept-Language": "en-US,en;q=0.9",
-};
-const WSS_HEADERS = {
+});
+const wssHeaders = () => ({
   Pragma: "no-cache", "Cache-Control": "no-cache",
   Origin: "chrome-extension://jdiccldimpdaibmpdkjnbmckianbfold",
-  ...BASE_HEADERS,
-};
-const VOICE_HEADERS = {
+  ...baseHeaders(),
+});
+const voiceHeaders = () => ({
   Authority: "speech.platform.bing.com",
-  "Sec-CH-UA": `" Not;A Brand";v="99", "Microsoft Edge";v="${MAJOR}", "Chromium";v="${MAJOR}"`,
+  "Sec-CH-UA": `" Not;A Brand";v="99", "Microsoft Edge";v="${major()}", "Chromium";v="${major()}"`,
   "Sec-CH-UA-Mobile": "?0", Accept: "*/*", "Sec-Fetch-Site": "none", "Sec-Fetch-Mode": "cors", "Sec-Fetch-Dest": "empty",
-  ...BASE_HEADERS,
-};
+  ...baseHeaders(),
+});
+const gecVersion = () => (clientVersion === CHROMIUM_FULL_VERSION ? SEC_MS_GEC_VERSION : SEC_MS_GEC_VERSION.replace(CHROMIUM_FULL_VERSION, clientVersion));
 export const DEFAULT_FORMAT = "audio-24khz-48kbitrate-mono-mp3";
 
 let clockSkew = 0;
@@ -47,7 +58,7 @@ function adjustSkew(dateHeader) {
 }
 
 let agentCache = { proxy: "", agent: undefined };
-function proxyAgent(proxy) {
+export function proxyAgent(proxy) {
   if (!proxy) return undefined;
   if (agentCache.proxy !== proxy) agentCache = { proxy, agent: new HttpsProxyAgent(proxy, { keepAlive: true }) };
   return agentCache.agent;
@@ -99,13 +110,14 @@ class Connection {
 
 function openSocket({ proxy, timeout = 15000 }) {
   return new Promise((resolve, reject) => {
-    const url = `${WSS_URL}&ConnectionId=${connectId()}&Sec-MS-GEC=${secMsGecV2(now())}&Sec-MS-GEC-Version=${SEC_MS_GEC_VERSION}`;
+    const url = `${WSS_URL}&ConnectionId=${connectId()}&Sec-MS-GEC=${secMsGecV2(now())}&Sec-MS-GEC-Version=${gecVersion()}`;
     const socket = new WebSocket(url, {
-      headers: { ...WSS_HEADERS, Cookie: `muid=${muid()};` },
+      headers: { ...wssHeaders(), Cookie: `muid=${muid()};` },
       agent: proxyAgent(proxy), handshakeTimeout: timeout, perMessageDeflate: true,
     });
     let settled = false;
-    const fail = (error) => { if (!settled) { settled = true; reject(error); } try { socket.terminate(); } catch { /* noop */ } };
+    // Failures before the socket opens are marked, so the caller can try another network route.
+    const fail = (error) => { if (!settled) { settled = true; if (!error.status) error.connect = true; reject(error); } try { socket.terminate(); } catch { /* noop */ } };
     socket.once("unexpected-response", (request, response) => {
       adjustSkew(response.headers.date);
       response.resume();
@@ -147,6 +159,9 @@ export class EdgeEngine {
       return { connection: await openSocket({ proxy: this.proxy }), reused: false };
     }
   }
+  /** Drop every idle socket, e.g. after the network changed or the client version moved. */
+  reset() { for (const connection of this.idle) connection.close(); this.idle = []; }
+  setProxy(proxy) { if (proxy === this.proxy) return; this.proxy = proxy; this.reset(); }
   release(connection) {
     connection.busy = false;
     connection.handler = null;
@@ -232,8 +247,8 @@ export class EdgeEngine {
 export async function fetchEdgeVoiceList({ proxy, timeout = 15000 } = {}) {
   const https = await import("node:https");
   const get = () => new Promise((resolve, reject) => {
-    const url = `${VOICES_URL}&Sec-MS-GEC=${secMsGecV2(now())}&Sec-MS-GEC-Version=${SEC_MS_GEC_VERSION}`;
-    const request = https.get(url, { headers: { ...VOICE_HEADERS, "Accept-Encoding": "gzip, deflate", Cookie: `muid=${muid()};` }, agent: proxyAgent(proxy), timeout }, (response) => {
+    const url = `${VOICES_URL}&Sec-MS-GEC=${secMsGecV2(now())}&Sec-MS-GEC-Version=${gecVersion()}`;
+    const request = https.get(url, { headers: { ...voiceHeaders(), "Accept-Encoding": "gzip, deflate", Cookie: `muid=${muid()};` }, agent: proxyAgent(proxy), timeout }, (response) => {
       if (response.statusCode !== 200) { adjustSkew(response.headers.date); response.resume(); return reject(new EdgeHttpError(response.statusCode)); }
       import("node:zlib").then((zlib) => {
         const encoding = response.headers["content-encoding"];

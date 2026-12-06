@@ -2,7 +2,7 @@
 // label on the left and the control on the right. Every number is "exact value box + one-click presets".
 import { $, el, fmtSeconds, fmtTime } from "./dom.js";
 import { icon } from "./icons.js";
-import { tab, project, commit, castInfo, castEntry, speakerColor, voiceForSegment, emit } from "./store.js";
+import { tab, project, commit, castInfo, castEntry, speakerColor, voiceForSegment, emit, rememberMedia } from "./store.js";
 import { voiceSummary } from "./voice-model.js";
 import { BEEP_PRESETS } from "../shared/beeps.js";
 import { estimateProjectSeconds } from "../shared/project.js";
@@ -185,7 +185,8 @@ function silenceInspector(segment, index) {
 
 function beepInspector(segment, index) {
   const ids = [segment.id];
-  // Swap the sound right here: every library chime is one pick away and plays at once.
+  // Swap the sound right here: every library chime is one pick away. Picking does not play it
+  // (试听 does), and the pick becomes the cue that 插入 offers first next time.
   const groups = libraryChoices("cue");
   const known = !segment.mediaId || groups.some((item) => item.items.some((entry) => entry.id === segment.mediaId));
   const choice = el("select", { "aria-label": "提示音", class: "cue-choice" }, [
@@ -200,7 +201,7 @@ function beepInspector(segment, index) {
       if (!item) return;
       Object.assign(s, { mediaId: item.id, fileName: item.title || item.filename || "音效文件", sourceDuration: item.duration || 0, trimStart: 0, trimDuration: 0, gain: 0 });
     });
-    ctx.playLine(segment.id);
+    if (item) rememberMedia("cue", item.id);
   });
   const sound = [
     row("声音", choice),
@@ -254,6 +255,14 @@ function musicInspector(segment, index) {
   return out;
 }
 
+const PRESET_NAMES = { standard: "标准", high: "高清", ultra: "极高", lossless: "无损" };
+function exportSummary(settings) {
+  const wav = settings.outputFormat === "wav";
+  const spec = wav ? `WAV ${Number(settings.sampleRate) === 48000 ? "48" : "24"} kHz` : `MP3 ${settings.mp3Bitrate} kbps`;
+  const name = PRESET_NAMES[settings.exportPreset] || (!settings.exportPreset && !wav && Number(settings.mp3Bitrate) === 192 ? "高清" : "");
+  return name ? `${name} · ${spec}` : spec;
+}
+
 // ---- nothing selected: the whole script ---------------------------------------------------------------------
 function projectInspector(target) {
   const speech = target.segments.filter((segment) => segment.type === "speech" && segment.enabled !== false);
@@ -278,7 +287,7 @@ function projectInspector(target) {
       el("p", { class: "pane-note", text: "同时作为新加句子的默认值。听力材料常用 -10% 到 -20% 的语速。按角色或所选句子设置：工具栏「语速」。" }),
     ]),
     group("export", "导出", [
-      row("格式", el("span", { class: "pane-value", text: `${String(settings.outputFormat).toUpperCase()}${settings.outputFormat === "mp3" ? ` · ${settings.mp3Bitrate} kbps` : ""}` })),
+      row("音质", el("span", { class: "pane-value", text: exportSummary(settings) })),
       row("首尾静音", el("span", { class: "pane-value", text: `${fmtSeconds(settings.leadingSilence)} / ${fmtSeconds(settings.trailingSilence)}` })),
       el("div", { class: "prop-actions flush" }, [
         el("button", { class: "btn small", type: "button", html: `${icon("export", 13)}导出设置…`, onclick: () => ctx.openExport() }),

@@ -2,7 +2,8 @@ import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
 import { EventEmitter } from "node:events";
-import { EdgeEngine, fetchEdgeVoiceList, DEFAULT_FORMAT } from "./edge-engine.js";
+import { EdgeEngine, fetchEdgeVoiceList, DEFAULT_FORMAT, getClientVersion, setClientVersion, BUILTIN_CLIENT_VERSION } from "./edge-engine.js";
+import { buildRoutes, compareVersions, isNetworkError, latestEdgeVersion } from "./online-recovery.js";
 import { LineWorker } from "./line-worker.js";
 import { mp3Duration, pcmToWav, resamplePcm } from "./audio-utils.js";
 import { normalizeVoice } from "../shared/ssml.js";
@@ -83,7 +84,7 @@ export function splitLongText(text, maxBytes = 1800) {
 function friendlyOnline(error) {
   const original = error instanceof Error ? error.message : String(error || "未知错误");
   if (error?.code === "ONLINE_REJECTED") return error;
-  if (/\b403\b|forbidden/i.test(original)) return new SpeechError(`微软在线语音拒绝了请求（403），兼容客户端也未能完成。可改用离线校听，或稍后更换网络重试。`, "ONLINE_REJECTED", error);
+  if (/\b403\b|forbidden/i.test(original)) return new SpeechError(`微软在线语音拒绝了请求（403）。已自动校准时间、检查客户端版本并换用备用通道，仍未成功。可稍后点左下角状态里的“重新连接”，或先用离线校听。`, "ONLINE_REJECTED", error);
   if (/timeout|timed out|ETIMEDOUT|超时/i.test(original)) return new SpeechError(`在线语音连接超时，请检查网络或代理。（${original}）`, "ONLINE_NETWORK", error);
   if (/ENOTFOUND|EAI_AGAIN|ECONNRESET|ECONNREFUSED|getaddrinfo|network|socket|关闭/i.test(original)) return new SpeechError(`在线语音网络连接失败，请检查网络、代理或防火墙。（${original}）`, "ONLINE_NETWORK", error);
   return new SpeechError(`在线语音合成失败：${original}`, "ONLINE_FAILED", error);
@@ -115,6 +116,86 @@ export function createSpeechService({ dataRoot, appRoot, log = () => {}, azure =
   for (const dir of [clipRoot, chunkRoot]) fs.mkdirSync(dir, { recursive: true });
 
   const engine = new EdgeEngine({ proxy });
+  // ---- self-healing state: network route and client version ------------------------------
+  const clientFile = path.join(dataRoot, "online-client.json");
+  let saved = {};
+  try { saved = JSON.parse(fs.readFileSync(clientFile, "utf8")) || {}; } catch { /* first run */ }
+  // A newer version learned earlier is kept only once it has worked.
+  if (saved.verified && compareVersions(saved.version, BUILTIN_CLIENT_VERSION) > 0) setClientVersion(saved.version);
+  const configuredProxy = proxy || "";
+  let currentProxy = configuredProxy;
+  let routes = null, routesReady = null, routeIndex = 0, routeEpoch = 0, versionEpoch = 0;
+  let versionCheckedAt = 0, refreshing = null;
+  const routeFailures = new Set();
+  const health = { lastOkAt: 0, lastError: "", lastErrorAt: 0, events: [] };
+  const persist = (changes) => { saved = { ...saved, ...changes }; try { writeAtomic(clientFile, JSON.stringify(saved, null, 2)); } catch { /* optional */ } };
+  const note = (text, code) => {
+    health.events = [{ at: Date.now(), text }, ...health.events].slice(0, 6);
+    log(`ONLINE_RECOVERY ${code} ${text}`);
+  };
+  function useRoute(index, announce = true) {
+    routeIndex = index;
+    routeEpoch += 1;
+    currentProxy = routes[index].proxy;
+    engine.setProxy(currentProxy || undefined);
+    if (announce) note(`网络线路切换到「${routes[index].label}」`, "ROUTE");
+    persist({ route: routes[index].id });
+  }
+  function ensureRoutes() {
+    routesReady ||= buildRoutes(configuredProxy).catch(() => [{ id: configuredProxy ? "proxy" : "direct", label: configuredProxy ? "代理" : "直连", proxy: configuredProxy }]).then((list) => {
+      routes = list;
+      const current = list.findIndex((route) => route.proxy === currentProxy);
+      const preferred = list.findIndex((route) => route.id === saved.route);
+      if (preferred >= 0 && preferred !== current) useRoute(preferred, false);
+      else routeIndex = Math.max(0, current);
+      return list;
+    });
+    return routesReady;
+  }
+  /** After a connection failure: move to the next untried route. True means "try again". */
+  async function switchRoute(epoch) {
+    if (epoch !== routeEpoch) return true;
+    await ensureRoutes();
+    if (epoch !== routeEpoch) return true;
+    routeFailures.add(routes[routeIndex].id);
+    const next = routes.findIndex((route) => !routeFailures.has(route.id));
+    if (next < 0) { routeFailures.clear(); return false; }
+    useRoute(next);
+    return true;
+  }
+  /** After a refusal (403): move to the current Edge release if it is newer. True means "try again". */
+  function refreshVersion(epoch) {
+    if (epoch !== versionEpoch) return Promise.resolve(true);
+    if (refreshing) return refreshing;
+    if (Date.now() - versionCheckedAt < 30 * 60 * 1000) return Promise.resolve(false);
+    versionCheckedAt = Date.now();
+    refreshing = (async () => {
+      try {
+        const latest = await latestEdgeVersion({ proxy: currentProxy || undefined });
+        const from = getClientVersion();
+        if (compareVersions(latest, from) <= 0) { log(`CLIENT_VERSION_CURRENT ${from} latest=${latest}`); return false; }
+        setClientVersion(latest);
+        versionEpoch += 1;
+        engine.reset();
+        persist({ version: latest, verified: false, checkedAt: new Date().toISOString() });
+        note(`客户端版本从 ${from} 更新到 ${latest}`, "VERSION");
+        return true;
+      } catch (error) {
+        log(`CLIENT_VERSION_CHECK_FAILED ${error?.message || error}`);
+        return false;
+      } finally { refreshing = null; }
+    })();
+    return refreshing;
+  }
+  function markOk() {
+    health.lastOkAt = Date.now();
+    routeFailures.clear();
+    if (saved.version && saved.version === getClientVersion() && !saved.verified) persist({ verified: true });
+  }
+  function markFailed(error) {
+    health.lastError = error?.message || String(error || "");
+    health.lastErrorAt = Date.now();
+  }
   const online = new Semaphore(Math.max(2, Math.min(8, Number(process.env.MVS_ONLINE_CONCURRENCY) || 6)));
   const live = new Map();
   const unsupportedFormats = new Set();
@@ -128,6 +209,15 @@ export function createSpeechService({ dataRoot, appRoot, log = () => {}, azure =
     name: "兼容客户端", command: pythonPath, args: [path.join(appRoot, "edge-online.py")],
     env: { PYTHONIOENCODING: "utf-8", PYTHONDONTWRITEBYTECODE: "1" }, log,
   });
+  // The compatibility client follows the same route and client version (restarted when idle).
+  let compatKey = null;
+  function syncCompat() {
+    const key = `${currentProxy}|${getClientVersion()}`;
+    if (key === compatKey || (compat.child && compat.pending.size)) return;
+    compat.env = { ...compat.env, MVS_PROXY: currentProxy, MVS_EDGE_VERSION: getClientVersion() };
+    compat.stop();
+    compatKey = key;
+  }
   const offline = new LineWorker({
     name: "离线校听引擎", command: process.execPath, args: [path.join(appRoot, "offline-worker.mjs")],
     env: { ELECTRON_RUN_AS_NODE: "1" }, log,
@@ -140,10 +230,24 @@ export function createSpeechService({ dataRoot, appRoot, log = () => {}, azure =
       return Array.isArray(payload.voices) && payload.voices.length >= 50 ? payload : null;
     } catch { return null; }
   }
+  async function fetchVoiceList() {
+    let lastError;
+    for (let attempt = 0; attempt < 4; attempt += 1) {
+      const epochs = { route: routeEpoch, version: versionEpoch };
+      try { const raw = await fetchEdgeVoiceList({ proxy: currentProxy || undefined }); markOk(); return raw; }
+      catch (error) {
+        lastError = error;
+        if (error.status === 403 && await refreshVersion(epochs.version)) continue;
+        if (isNetworkError(error) && await switchRoute(epochs.route)) continue;
+        break;
+      }
+    }
+    throw lastError;
+  }
   async function voices() {
     if (azure) return azure.voices();
     try {
-      const raw = await fetchEdgeVoiceList({ proxy });
+      const raw = await fetchVoiceList();
       const list = raw.map(normalizeVoice).filter((voice) => voice.shortName && voice.locale);
       if (list.length < 50) throw new Error(`返回的声音数量异常：${list.length}`);
       try { writeAtomic(voiceCacheFile, JSON.stringify({ updatedAt: new Date().toISOString(), voices: list })); } catch { /* diagnostics only */ }
@@ -166,6 +270,7 @@ export function createSpeechService({ dataRoot, appRoot, log = () => {}, azure =
 
   async function compatPiece(text, params, signal) {
     if (forceCompatFail) throw new Error("HTTP 403");
+    syncCompat();
     if (!compatAnnounced) { compatAnnounced = true; log("COMPAT_CLIENT edge-tts-7.4.2 source=24kHz/48kbps"); }
     const reply = await compat.request({ text, voice: params.voice, rate: prosody(params.rate, "%"), volume: prosody(params.volume, "%"), pitch: prosody(params.pitch, "Hz") }, { signal, timeoutMs: 100000 });
     const audio = Buffer.from(reply.audio, "base64");
@@ -186,7 +291,8 @@ export function createSpeechService({ dataRoot, appRoot, log = () => {}, azure =
         return audio;
       } catch (error) {
         if (error.cancelled || signal?.aborted) throw cancelled();
-        if (error.status === 403) throw error;
+        // A refusal or a connection that never opened says nothing about the format.
+        if (error.status === 403 || error.connect) throw error;
         const last = index === formats.length - 1;
         if (!last && !error.audioStarted) {
           // The service closes the socket at once for an output format it does not offer. A slow
@@ -213,35 +319,49 @@ export function createSpeechService({ dataRoot, appRoot, log = () => {}, azure =
         onAudio?.(result);
         return result;
       }
+      // Recovery order: retry; on a refusal move to the current Edge version, then to the bundled
+      // edge-tts client; on a connection failure try the other network routes.
       let lastError;
-      for (let attempt = 0; attempt < 3; attempt += 1) {
+      for (let attempt = 0; attempt < 4; attempt += 1) {
         if (signal?.aborted) throw cancelled();
         if (Date.now() >= nativeBlockedUntil) {
-          try { return await nativePiece(text, params, quality, signal, onAudio); }
+          const epochs = { route: routeEpoch, version: versionEpoch };
+          try { const audio = await nativePiece(text, params, quality, signal, onAudio); markOk(); return audio; }
           catch (error) {
             if (error.cancelled) throw error;
             lastError = error;
             if (error.audioStarted) restart?.();
             if (error.status === 403) {
+              if (await refreshVersion(epochs.version)) continue;
+              if (Date.now() >= nativeBlockedUntil) note("主通道被拒绝（403），改用备用通道", "COMPAT");
               nativeBlockedUntil = Date.now() + NATIVE_RETRY_AFTER_MS;
               log(`NATIVE_403 voice=${params.voice} switching=edge-tts-7.4.2`);
             } else {
+              if (attempt >= 1 && isNetworkError(error) && await switchRoute(epochs.route)) continue;
               await new Promise((resolve) => setTimeout(resolve, 500 * (attempt + 1)));
               continue;
             }
           }
         }
+        const compatEpoch = routeEpoch;
         try {
           const result = await compatPiece(text, params, signal);
+          markOk();
           onAudio?.(result);
           return result;
         } catch (error) {
           if (error.cancelled) throw error;
           log(`COMPAT_FAILED voice=${params.voice} ${error.message}`);
-          throw friendlyOnline(/403/.test(error.message) || lastError?.status === 403 ? new Error("HTTP 403") : error);
+          const network = isNetworkError(error);
+          if (network && attempt < 3 && await switchRoute(compatEpoch)) { lastError = error; continue; }
+          const friendly = friendlyOnline(/403/.test(error.message) || (lastError?.status === 403 && !network) ? new Error("HTTP 403") : error);
+          markFailed(friendly);
+          throw friendly;
         }
       }
-      throw friendlyOnline(lastError);
+      const friendly = friendlyOnline(lastError);
+      markFailed(friendly);
+      throw friendly;
     }, signal);
     try { writeAtomic(chunkFile, audio); } catch { /* cache is optional */ }
     return audio;
@@ -397,12 +517,69 @@ export function createSpeechService({ dataRoot, appRoot, log = () => {}, azure =
       compat: compat.child ? "running" : "idle",
       unsupportedFormats: [...unsupportedFormats],
       stats: { ...stats },
+      online: {
+        provider: azure ? "azure" : "edge",
+        route: routes?.[routeIndex]?.label || (currentProxy ? "代理" : "直连"),
+        routes: (routes || []).map((route) => route.label),
+        clientVersion: getClientVersion(), builtinVersion: BUILTIN_CLIENT_VERSION,
+        lastOkAt: health.lastOkAt, lastError: health.lastError, lastErrorAt: health.lastErrorAt,
+        events: health.events,
+      },
     };
   }
 
+  /** "重新连接": forget every remembered failure, re-read the system proxy and prove the service answers. */
+  async function reconnect() {
+    if (azure) return { ok: true, message: "正在使用 Azure Speech", ...status() };
+    nativeBlockedUntil = 0;
+    unsupportedFormats.clear();
+    routeFailures.clear();
+    versionCheckedAt = 0;
+    engine.reset();
+    compatKey = null;
+    routesReady = null;
+    await ensureRoutes();
+    const probe = { text: "Hello.", voice: "en-US-AriaNeural", rate: 0, pitch: 0, volume: 0 };
+    let lastError;
+    for (let attempt = 0; attempt < (routes?.length || 1) + 2; attempt += 1) {
+      const epochs = { route: routeEpoch, version: versionEpoch };
+      try {
+        if (forceNative403) throw Object.assign(new Error("HTTP 403"), { status: 403 });
+        await engine.synthesize({ ...probe, format: DEFAULT_FORMAT, timeout: 12000 });
+        markOk();
+        note(`已重新连接（${routes[routeIndex]?.label || "直连"}）`, "OK");
+        return { ok: true, message: "在线语音已重新连接", ...status() };
+      } catch (error) {
+        lastError = error;
+        if (error.status === 403) { if (await refreshVersion(epochs.version)) continue; break; }
+        if (isNetworkError(error) && await switchRoute(epochs.route)) continue;
+        break;
+      }
+    }
+    let compatError;
+    for (let attempt = 0; attempt < (routes?.length || 1); attempt += 1) {
+      const epoch = routeEpoch;
+      try {
+        await compatPiece(probe.text, probe, undefined);
+        markOk();
+        nativeBlockedUntil = Date.now() + NATIVE_RETRY_AFTER_MS;
+        note("主通道不可用，已改用备用通道", "COMPAT");
+        return { ok: true, message: "已通过备用通道连接在线语音", ...status() };
+      } catch (error) {
+        compatError = error;
+        if (isNetworkError(error) && await switchRoute(epoch)) continue;
+        break;
+      }
+    }
+    const refused = /403/.test(compatError?.message || "") || (lastError?.status === 403 && !isNetworkError(compatError));
+    const friendly = friendlyOnline(refused ? new Error("HTTP 403") : compatError || lastError);
+    markFailed(friendly);
+    return { ok: false, message: friendly.message, ...status() };
+  }
+
   return {
-    voices, clip, clipFile, liveClip, findClip, status, describe,
-    warm: () => (azure ? Promise.resolve() : engine.warm()),
+    voices, clip, clipFile, liveClip, findClip, status, describe, reconnect,
+    warm: () => (azure ? Promise.resolve() : (ensureRoutes(), engine.warm())),
     close() { engine.close(); compat.stop(); offline.stop(); },
     sha256,
   };

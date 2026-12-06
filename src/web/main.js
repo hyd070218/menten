@@ -3,13 +3,13 @@ import { loadIcons, setIcon } from "./icons.js";
 import { api } from "./api.js";
 import {
   state, tab, project, on, commit, undo, loadWorkspace, openTab, switchTab, closeTab, blankProject, setPref,
-  castEntry, castInfo, addSpeaker, speakerColor, voiceForSegment, flushSave, scheduleSave,
+  castEntry, castInfo, addSpeaker, speakerColor, voiceForSegment, flushSave, scheduleSave, rememberMedia,
 } from "./store.js";
 import { setVoices, getVoice, voiceSummary } from "./voice-model.js";
 import { Player } from "./player.js";
 import {
   initEditor, renderScript, refreshRow, renderSelection, setCurrent, setPlaying, setLineState, selectedIds, selectAll, clearSelection,
-  insertAfter, insertSegments, setSpeaker, deleteLines, toggleLines, repeatBlock, pauseMenu, readAsPassage, alternateSpeakers, insertFlow,
+  insertAfter, insertLine, insertSegments, setSpeaker, deleteLines, toggleLines, repeatBlock, pauseMenu, readAsPassage, alternateSpeakers, insertFlow,
   writeMode, setWriteMode, setLineFlow,
 } from "./editor.js";
 import { buildTranscript, replaceText } from "./ops.js";
@@ -42,7 +42,7 @@ const ctx = {
   player,
   playLine, playFrom, playSelection, playSegments, audition, stopAudition, playFile,
   pickVoice: openVoicePicker, pickLineVoice, pickVoiceForLines, addSpeakerFlow,
-  setSpeaker, insertCue, insertSegments: (segments) => insertSegments(segments, { position: "after" }),
+  setSpeaker, insertCue, insertMenu, insertSegments: (segments, options = {}) => insertSegments(segments, { position: "after", ...options }),
   openLibrary, openExport, focusInspector, undo: () => doUndo(-1), setEngine, refreshSelection, afterInsert, renderTabs,
   applyDisplay, pickDocument, readDocument, repeatBlock, refreshBed: () => renderBed(), openComposer: (text) => openComposer(text),
   selectedIds, openRateDialog: (scope, speaker) => openRateDialog(scope, speaker), setLineFlow: (ids, mode) => setLineFlow(ids, mode),
@@ -405,7 +405,10 @@ player.addEventListener("error", (event) => {
     error: true,
     detail: online ? error.message : "",
     actions: online && project().settings.speechMode === "online" && scope !== "picker"
-      ? [{ label: "改用离线校听继续", run: () => { setEngine("offline"); if (scope === "project" && resumeId) playFrom(resumeId); else if (scope === "line" && resumeId) playLine(resumeId); } }]
+      ? [
+        { label: "重新连接", run: () => reconnectOnline() },
+        { label: "改用离线校听继续", run: () => { setEngine("offline"); if (scope === "project" && resumeId) playFrom(resumeId); else if (scope === "line" && resumeId) playLine(resumeId); } },
+      ]
       : [],
     timeout: 12000,
   });
@@ -495,13 +498,84 @@ function setEngine(mode) {
   commit((p) => { p.settings.speechMode = mode; }, { kind: "settings" });
   renderHealth();
 }
-function insertCue(type, index = null) {
-  if (type === "music") return openLibrary("music");
-  const segment = makeCue(type);
+/** Where a new item goes next to line `index` (the current line when null): above it or below it. */
+function insertAt(index, place) {
   const target = project();
   const at = index ?? target.segments.findIndex((item) => item.id === tab().ui.current);
-  commit((p) => { p.segments.splice(at >= 0 ? at + 1 : p.segments.length, 0, segment); });
+  if (place === "before") return at >= 0 ? at : 0;
+  return at >= 0 ? at + 1 : target.segments.length;
+}
+function placeSegment(segment, index = null, place = state.prefs.insertPlace) {
+  const at = insertAt(index, place);
+  commit((p) => { p.segments.splice(Math.min(at, p.segments.length), 0, segment); });
   setCurrent(segment.id, { focus: true });
+  return segment;
+}
+function insertCue(type, index = null, place = state.prefs.insertPlace) {
+  if (type === "music") return openLibrary("music", null, { place });
+  if (type === "beep") rememberMedia("cue", state.prefs.defaultCue);
+  return placeSegment(makeCue(type), index, place);
+}
+/** Insert a library or uploaded sound by id; it becomes the first choice next time. */
+function insertMediaItem(kind, id, index = null, place = state.prefs.insertPlace) {
+  const item = libraryItem(id);
+  if (!item) return openLibrary(kind, null, { place });
+  rememberMedia(kind, item.id);
+  return placeSegment(kind === "cue" ? mediaSegment(item, "cue", { title: "提示音" }) : mediaSegment(item, "music"), index, place);
+}
+/** Recently used sounds that still exist, newest first; the default cue leads when nothing was used yet. */
+function recentMedia(kind, limit) {
+  const ids = kind === "cue" ? [state.prefs.defaultCue, ...state.prefs.recentCues, "lib:ding-dong-soft"] : state.prefs.recentMusic;
+  const seen = new Set();
+  const out = [];
+  for (const id of ids) {
+    if (!id || seen.has(id)) continue;
+    seen.add(id);
+    const item = libraryItem(id);
+    if (item) out.push(item);
+    if (out.length >= limit) break;
+  }
+  return out;
+}
+
+/**
+ * The 插入 menu: lines, pauses, cues and music, above or below the current line (or line `index`).
+ * The place and the sounds picked last are remembered, so the usual choice is one click.
+ */
+function insertMenu(anchor, { index = null, compact = false } = {}) {
+  const place = state.prefs.insertPlace;
+  const below = place !== "before";
+  const target = project();
+  const at = index ?? target.segments.findIndex((item) => item.id === tab().ui.current);
+  const where = at < 0 ? (below ? "末尾" : "开头") : below ? "下方" : "上方";
+  const reopen = (value) => { setPref("insertPlace", value); insertMenu(anchor, { index, compact }); };
+  const cues = recentMedia("cue", 4);
+  const music = recentMedia("music", 3);
+  const nameOf = (item) => item.title || item.filename || "音效";
+  openMenu(anchor, [
+    { label: "位置", choices: [
+      { label: at < 0 ? "插在开头" : "插在上方", icon: "insertAbove", active: !below, title: "插在当前句的上方（没有选中句子时插在稿件开头）", run: () => reopen("before") },
+      { label: at < 0 ? "插在末尾" : "插在下方", icon: "insertBelow", active: below, title: "插在当前句的下方（没有选中句子时插在稿件末尾）", run: () => reopen("after") },
+    ] },
+    "-",
+    { label: `一句台词（${where}）`, icon: "plus", hint: below ? "Alt Enter" : "Alt Shift Enter", run: () => insertLine(at, place) },
+    compact ? null : { label: "朗读段落（旁白）", icon: "book", run: () => { if (index != null) setCurrent(target.segments[index]?.id, { focus: false }); insertFlow("reading", place); } },
+    compact ? null : { label: "对话（两人轮流）", icon: "chat", run: () => { if (index != null) setCurrent(target.segments[index]?.id, { focus: false }); insertFlow("dialogue", place); } },
+    { label: "停顿（作答留白）", icon: "pauseGap", hint: "Ctrl Shift P", run: () => placeSegment(makeCue("silence"), at < 0 ? null : at, place) },
+    { label: "提示音", header: true },
+    ...cues.map((item, order) => ({ label: nameOf(item), icon: "bell", hint: order === 0 ? "Ctrl Shift B" : "", run: () => insertMediaItem("cue", item.id, at < 0 ? null : at, place) })),
+    { label: "更多提示音…", icon: "search", run: () => openLibrary("cue", null, { place, index: at < 0 ? null : at }) },
+    { label: "音乐", header: true },
+    ...music.map((item) => ({ label: nameOf(item), icon: "music", run: () => insertMediaItem("music", item.id, at < 0 ? null : at, place) })),
+    { label: music.length ? "更多音乐…" : "从音乐库选择…", icon: "search", run: () => openLibrary("music", null, { place, index: at < 0 ? null : at }) },
+    compact ? null : { label: "背景音乐（铺满整稿）…", icon: "waves", run: () => openLibrary("music", null, { purpose: "bed" }) },
+    ...(compact ? [] : [
+      "-",
+      { label: "考试模板…", icon: "layout", run: openTemplates },
+      { label: "粘贴整稿…", icon: "paste", hint: "Ctrl Shift V", run: () => openComposer() },
+      { label: "从文档导入…", icon: "import", run: () => pickDocument((text) => openComposer(text)) },
+    ]),
+  ].filter(Boolean), { align: anchor instanceof Element && anchor.id !== "insertMenuBtn" ? "end" : "start" });
 }
 function focusInspector(name) {
   if (!inspectorShown()) setInspectorShown(true);
@@ -576,6 +650,7 @@ function wire() {
   $("collapseSidebar").addEventListener("click", () => setSidebarShown(false));
   $("expandSidebar").addEventListener("click", () => setSidebarShown(!sidebarShown()));
   $("expandInspector").addEventListener("click", () => setInspectorShown(!inspectorShown()));
+  $("engineHealth").addEventListener("click", (event) => healthMenu(event.currentTarget));
   initInspectorResizer();
 
   const title = $("projectTitle");
@@ -608,21 +683,7 @@ function wire() {
 
   $("openComposer").addEventListener("click", () => openComposer());
   $("importDocument").addEventListener("click", () => pickDocument((text) => openComposer(text)));
-  $("insertMenuBtn").addEventListener("click", (event) => openMenu(event.currentTarget, [
-    { label: "一句台词", icon: "plus", hint: "Alt Enter", run: () => { const index = project().segments.findIndex((segment) => segment.id === tab().ui.current); insertAfter(index >= 0 ? index : project().segments.length - 1); } },
-    { label: "朗读段落（旁白）", icon: "book", run: () => insertFlow("reading") },
-    { label: "对话（两人轮流）", icon: "chat", run: () => insertFlow("dialogue") },
-    "-",
-    { label: "停顿（作答留白）", icon: "pauseGap", hint: "Ctrl Shift P", run: () => insertCue("silence") },
-    { label: `提示音（${libraryItem(state.prefs.defaultCue)?.title || "默认"}）`, icon: "bell", hint: "Ctrl Shift B", run: () => insertCue("beep") },
-    { label: "从提示音库选择…", icon: "bell", run: () => openLibrary("cue") },
-    { label: "音乐片段…", icon: "music", run: () => insertCue("music") },
-    { label: "背景音乐…", icon: "waves", run: () => openLibrary("music", null, { purpose: "bed" }) },
-    "-",
-    { label: "考试模板…", icon: "layout", run: openTemplates },
-    { label: "粘贴整稿…", icon: "paste", hint: "Ctrl Shift V", run: () => openComposer() },
-    { label: "从文档导入…", icon: "import", run: () => pickDocument((text) => openComposer(text)) },
-  ]));
+  $("insertMenuBtn").addEventListener("click", (event) => insertMenu(event.currentTarget));
   const find = $("findInput");
   find.addEventListener("input", debounce(() => { tab().ui.find = find.value; find.parentElement.classList.toggle("has-value", Boolean(find.value)); renderScript(); }, 120));
   find.addEventListener("keydown", (event) => { if (event.key === "Escape") { find.value = ""; find.dispatchEvent(new Event("input")); find.blur(); } });
@@ -779,13 +840,23 @@ function onGlobalKey(event) {
 
 // ---- health ------------------------------------------------------------------------------------------------
 let health = { state: "connecting", text: "正在连接" };
+let onlineStatus = null;
+let reconnecting = false;
+function healthFrom(status) {
+  const online = status?.online || {};
+  if (online.provider === "azure") return { state: "ok", text: "Azure Speech 已连接" };
+  const failing = online.lastErrorAt && online.lastErrorAt > (online.lastOkAt || 0) && Date.now() - online.lastErrorAt < 10 * 60 * 1000;
+  if (failing) return { state: "bad", text: "在线语音连接失败" };
+  const route = online.route && online.route !== "直连" ? ` · ${online.route}` : "";
+  if (status?.native === "blocked") return { state: "warn", text: `在线语音 · 备用通道${route}` };
+  return { state: "ok", text: `在线语音正常${route}` };
+}
 async function refreshHealth() {
   try {
-    const status = await api.status();
-    if (project().settings.speechMode === "offline") health = { state: "warn", text: "离线校听模式" };
-    else if (status.native === "blocked") health = { state: "warn", text: "在线语音 · 兼容通道" };
-    else health = { state: "ok", text: "在线语音正常" };
+    onlineStatus = await api.status();
+    health = healthFrom(onlineStatus);
   } catch {
+    onlineStatus = null;
     health = { state: "bad", text: "本机服务未响应" };
   }
   renderHealth();
@@ -793,9 +864,53 @@ async function refreshHealth() {
 function renderHealth() {
   const node = $("engineHealth");
   const offline = project()?.settings.speechMode === "offline";
-  const current = offline ? { state: "warn", text: "离线校听模式" } : health;
+  const current = reconnecting ? { state: "warn busy", text: "正在重新连接…" } : offline ? { state: "warn", text: "离线校听模式" } : health;
   node.className = `engine-health ${current.state}`;
   node.querySelector("span").textContent = current.text;
+}
+async function reconnectOnline() {
+  if (reconnecting) return;
+  reconnecting = true;
+  renderHealth();
+  try {
+    const result = await api.reconnect();
+    onlineStatus = result;
+    health = result.ok ? healthFrom(result) : { state: "bad", text: "在线语音连接失败" };
+    if (result.ok) toast(result.message || "在线语音已重新连接");
+    else toast(result.message || "仍然无法连接在线语音", { error: true, actions: [{ label: "改用离线校听", run: () => setEngine("offline") }] });
+  } catch (error) {
+    toast(`重新连接失败：${error.message}`, { error: true });
+  } finally {
+    reconnecting = false;
+    renderHealth();
+  }
+}
+/** Click on the status dot: what the online voice is doing and what was fixed automatically. */
+async function healthMenu(anchor) {
+  await refreshHealth();
+  const online = onlineStatus?.online;
+  const offline = project()?.settings.speechMode === "offline";
+  const clock = (at) => new Date(at).toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" });
+  const items = [{ label: "在线语音", header: true }];
+  if (!online) items.push({ label: "本机服务没有响应，请重新打开程序。", info: true, tone: "bad" });
+  else if (online.provider === "azure") items.push({ label: "正在使用 Azure Speech（自己的密钥）", info: true });
+  else {
+    const stateText = health.state === "bad" ? "连接失败" : onlineStatus.native === "blocked" ? "正常（正在用备用通道）" : "正常";
+    items.push({ label: `状态：${stateText}`, info: true, tone: health.state === "bad" ? "bad" : "" });
+    items.push({ label: `网络线路：${online.route}${online.routes.length > 1 ? `（可切换：${online.routes.join("、")}）` : ""}`, info: true });
+    items.push({ label: `客户端版本：Edge ${online.clientVersion}${online.clientVersion !== online.builtinVersion ? "（已自动更新）" : ""}`, info: true });
+    if (online.lastOkAt) items.push({ label: `最近一次成功：${clock(online.lastOkAt)}`, info: true, tone: "dim" });
+    if (online.lastError && online.lastErrorAt > (online.lastOkAt || 0)) items.push({ label: `最近错误：${online.lastError}`, info: true, tone: "bad" });
+    if (online.events.length) {
+      items.push({ label: "自动处理记录", header: true });
+      for (const event of online.events.slice(0, 4)) items.push({ label: `${clock(event.at)}  ${event.text}`, info: true, tone: "dim" });
+    }
+  }
+  items.push("-",
+    { label: "重新连接在线语音", icon: "refresh", disabled: !online || online.provider === "azure", run: reconnectOnline },
+    offline ? { label: "改回在线语音", icon: "cloud", run: () => setEngine("online") } : { label: "改用离线校听（不联网）", icon: "offline", run: () => setEngine("offline") },
+  );
+  openMenu(anchor, items);
 }
 
 /** Dropped audio goes to "我的上传" and into the script at the current line. */

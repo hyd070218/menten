@@ -1,6 +1,10 @@
 // Line icons (24px grid, 1.7 stroke). Filled glyphs mark themselves with data-fill.
 const paths = {
   plus: '<path d="M12 5v14M5 12h14"/>',
+  insertAbove: '<path d="M12 3v8M8 7h8"/><rect x="4" y="14" width="16" height="6" rx="2"/>',
+  insertBelow: '<rect x="4" y="4" width="16" height="6" rx="2"/><path d="M12 13v8M8 17h8"/>',
+  plug: '<path d="M9 3v5m6-5v5"/><path d="M6 8h12v3a6 6 0 0 1-12 0z"/><path d="M12 17v4"/>',
+  refresh: '<path d="M20 11a8 8 0 0 0-14.6-4.5L4 8"/><path d="M4 3v5h5"/><path d="M4 13a8 8 0 0 0 14.6 4.5L20 16"/><path d="M20 21v-5h-5"/>',
   close: '<path d="M6 6l12 12M18 6 6 18"/>',
   folder: '<path d="M3 18V6a2 2 0 0 1 2-2h5l2 3h7a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/>',
   help: '<circle cx="12" cy="12" r="9"/><path d="M9.5 9a2.5 2.5 0 0 1 5 .2c0 2-2.5 2-2.5 4m0 3h.01"/>',

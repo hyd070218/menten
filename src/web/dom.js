@@ -89,6 +89,23 @@ export function openMenu(anchor, items, { align = "start" } = {}) {
   for (const item of items) {
     if (item === "-") { menu.append(el("hr")); continue; }
     if (item.label && item.header) { menu.append(el("div", { class: "menu-label", text: item.label })); continue; }
+    if (item.info) { menu.append(el("div", { class: `menu-info${item.tone ? ` ${item.tone}` : ""}`, text: item.label, title: item.title || null })); continue; }
+    // A row of choices that keeps the menu open (e.g. "插在上方 / 插在下方").
+    if (item.choices) {
+      const row = el("div", { class: "menu-choice", role: "group", "aria-label": item.label || null });
+      if (item.label) row.append(el("span", { class: "menu-choice-label", text: item.label }));
+      const box = el("div", { class: "menu-choice-box" });
+      for (const choice of item.choices) {
+        const button = el("button", { type: "button", role: "menuitemradio", "aria-checked": String(Boolean(choice.active)), class: choice.active ? "on" : null, title: choice.title || null });
+        if (choice.icon) button.insertAdjacentHTML("beforeend", icon(choice.icon, 14));
+        button.append(el("span", { text: choice.label }));
+        button.addEventListener("click", (event) => { event.stopPropagation(); choice.run?.(); });
+        box.append(button);
+      }
+      row.append(box);
+      menu.append(row);
+      continue;
+    }
     const button = el("button", { role: "menuitem", class: [item.checked ? "checked" : "", item.danger ? "danger" : ""].join(" ").trim() || null, disabled: item.disabled || null });
     if (item.color) button.append(el("span", { class: "dot", style: { background: item.color } }));
     else if (item.icon) button.insertAdjacentHTML("beforeend", icon(item.icon, 15));

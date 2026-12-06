@@ -25,6 +25,7 @@ export const state = {
     theme: "light", editorFontSize: 17, scriptFont: "serif",
     exportDirectory: "", exportSubtitles: false, exportTranscript: false, sidebarHidden: false, inspectorHidden: false, inspectorWidth: 0, editorWidth: "wide", follow: true, speed: 1,
     defaultCue: "lib:ding-dong-soft", favoriteMedia: [], latinFont: "", cjkFont: "",
+    recentCues: [], recentMusic: [], insertPlace: "after", exportPreset: "high",
   },
   saveState: "saved",
 };
@@ -218,6 +219,10 @@ export async function loadWorkspace() {
     latinFont: typeof prefs.latinFont === "string" ? prefs.latinFont.slice(0, 120) : "",
     cjkFont: typeof prefs.cjkFont === "string" ? prefs.cjkFont.slice(0, 120) : "",
     favoriteMedia: Array.isArray(prefs.favoriteMedia) ? prefs.favoriteMedia.filter((id) => typeof id === "string").slice(0, 100) : [],
+    recentCues: Array.isArray(prefs.recentCues) ? prefs.recentCues.filter((id) => typeof id === "string" && id).slice(0, 8) : [],
+    recentMusic: Array.isArray(prefs.recentMusic) ? prefs.recentMusic.filter((id) => typeof id === "string" && id).slice(0, 8) : [],
+    insertPlace: prefs.insertPlace === "before" ? "before" : "after",
+    exportPreset: ["standard", "high", "ultra", "lossless", "custom"].includes(prefs.exportPreset) ? prefs.exportPreset : "high",
   });
   for (const entry of Array.isArray(saved.tabs) ? saved.tabs.slice(0, 30) : []) {
     try {
@@ -243,6 +248,15 @@ export function rememberVoice(name) {
   if (!name) return;
   state.prefs.recents = [name, ...state.prefs.recents.filter((item) => item !== name)].slice(0, 16);
   scheduleSave();
+}
+/** Remember a cue or music file the user picked; the newest cue also becomes the one "插入 → 提示音" uses. */
+export function rememberMedia(kind, id) {
+  if (!id) return;
+  const key = kind === "cue" ? "recentCues" : "recentMusic";
+  state.prefs[key] = [id, ...state.prefs[key].filter((item) => item !== id)].slice(0, 8);
+  if (kind === "cue") state.prefs.defaultCue = id;
+  scheduleSave();
+  emit("prefs", key);
 }
 export function toggleFavorite(name) {
   const set = new Set(state.prefs.favorites);
