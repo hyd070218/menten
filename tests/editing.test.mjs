@@ -66,3 +66,17 @@ test("legacy projects default to online while offline projects retain the origin
   assert.equal(next.settings.speechMode,"offline");
   assert.equal(next.segments[0].voice,"voiceB");
 });
+
+test("a role keeps its own speed, pitch and volume through save and load", async () => {
+  const { roleTone } = await import("../src/shared/project.js");
+  const project = migrateProject({ segments: [], cast: [
+    { name: "男声", voice: "en-US-GuyNeural", rate: -20, volume: 5 },
+    { name: "女声", voice: "en-US-JennyNeural" },
+    { name: "旁白", voice: "", rate: 999, pitch: "-40", volume: "abc" },
+  ] });
+  assert.deepEqual(project.cast[0], { name: "男声", voice: "en-US-GuyNeural", rate: -20, volume: 5 });
+  assert.deepEqual(project.cast[1], { name: "女声", voice: "en-US-JennyNeural" });
+  assert.deepEqual(roleTone(project.cast[2]), { rate: 50, pitch: -30 });
+  assert.deepEqual(roleTone(null), {});
+  assert.deepEqual(roleTone({ rate: 0 }), { rate: 0 });
+});

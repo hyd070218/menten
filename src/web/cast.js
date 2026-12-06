@@ -2,6 +2,8 @@ import { $, el, escapeHtml, openMenu, toast, confirmDialog } from "./dom.js";
 import { icon } from "./icons.js";
 import { tab, project, commit, castInfo, castEntry, addSpeaker, NARRATOR, rememberVoice, setPref } from "./store.js";
 import { voiceSummary, getVoice, suggestVoice, defaultAuditionText } from "./voice-model.js";
+import { roleTone } from "../shared/project.js";
+import { formatRate } from "./rate.js";
 
 let ctx = null;
 export function initCast(context) {
@@ -38,13 +40,29 @@ function castCard(entry) {
   voiceButton.addEventListener("click", () => pickSpeakerVoice(entry.name));
   card.append(
     el("span", { class: "avatar", text: initials(entry.name) }),
-    el("div", { class: "who" }, [input, voiceButton, el("span", { class: "count", text: `${entry.count} 句 · ${summary.meta.split(" · ").slice(0, 2).join(" · ")}` })]),
+    el("div", { class: "who" }, [input, el("div", { class: "cast-voice" }, [voiceButton, roleRateChip(entry)]), el("span", { class: "count", text: `${entry.count} 句 · ${summary.meta.split(" · ").slice(0, 2).join(" · ")}` })]),
     el("div", { class: "tools" }, [
       el("button", { class: "icon-btn ghost small", type: "button", title: "试听这个角色", "aria-label": `试听${entry.name}`, html: icon("play", 14), onclick: () => auditionSpeaker(entry.name) }),
       el("button", { class: "icon-btn ghost small", type: "button", title: "更多", "aria-label": "角色操作", html: icon("more", 14), onclick: (event) => speakerCardMenu(entry, event.currentTarget) }),
     ]),
   );
   return card;
+}
+
+/** A small "-20%" next to the voice when the role has its own speed, pitch or volume; click to change it. */
+function roleRateChip(entry) {
+  const tone = roleTone(entry);
+  const shown = tone.rate ? formatRate(tone.rate) : tone.pitch || tone.volume ? "语气" : "";
+  if (!shown) return null;
+  return el("button", { class: "chip prosody-chip role-tone", type: "button", text: shown, title: toneTitle(entry), onclick: () => ctx.openRateDialog("speaker", entry.name) });
+}
+function toneTitle(entry) {
+  const tone = roleTone(entry);
+  const parts = [];
+  if (tone.rate !== undefined) parts.push(`语速 ${formatRate(tone.rate)}`);
+  if (tone.pitch !== undefined) parts.push(`音调 ${tone.pitch ? `${tone.pitch > 0 ? "+" : ""}${tone.pitch} Hz` : "正常"}`);
+  if (tone.volume !== undefined) parts.push(`音量 ${tone.volume ? `${tone.volume > 0 ? "+" : ""}${tone.volume}%` : "正常"}`);
+  return parts.length ? `这个角色新写的句子：${parts.join("，")}（角色卡「⋯」→ 设置这个角色的语速）` : null;
 }
 
 export function pickSpeakerVoice(name) {
@@ -86,7 +104,7 @@ function speakerCardMenu(entry, anchor) {
   const index = target.cast.findIndex((item) => item.name === entry.name);
   openMenu(anchor, [
     { label: "更换声音…", icon: "mic", run: () => pickSpeakerVoice(entry.name) },
-    { label: "设置这个角色的语速…", icon: "gauge", disabled: !entry.count, run: () => ctx.openRateDialog("speaker", entry.name) },
+    { label: "设置这个角色的语速…", icon: "gauge", run: () => ctx.openRateDialog("speaker", entry.name) },
     { label: "只听这个角色的台词", icon: "play", disabled: !entry.count, run: () => ctx.playSegments(target.segments.filter((segment) => segment.type === "speech" && segment.speaker === entry.name), { gaps: false, scope: "speaker" }) },
     { label: "选中这个角色的全部台词", icon: "check", disabled: !entry.count, run: () => {
       const current = tab();

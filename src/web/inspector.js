@@ -273,7 +273,7 @@ function projectInspector(target) {
   // Applies to every line and becomes the default for new lines.
   const applyAll = (key, value) => {
     inspectorEditing = true;
-    try { commit((p) => { for (const segment of p.segments) if (segment.type === "speech") segment[key] = value; p.settings[key] = value; }, { kind: "structure", group: `all-${key}` }); } finally { inspectorEditing = false; }
+    try { commit((p) => { for (const segment of p.segments) if (segment.type === "speech") segment[key] = value; p.settings[key] = value; for (const entry of p.cast) delete entry[key]; }, { kind: "structure", group: `all-${key}` }); } finally { inspectorEditing = false; }
   };
   const shared = (key) => (all.length ? (all.every((segment) => (Number(segment[key]) || 0) === (Number(all[0][key]) || 0)) ? Number(all[0][key]) || 0 : null) : Number(settings[key]) || 0);
   const tone = (label, key, spec) => { const value = shared(key); return valueField({ label, name: `all-${key}`, spec, value: value ?? 0, mixed: value == null, onChange: (v) => applyAll(key, v) }); };

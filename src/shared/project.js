@@ -130,9 +130,26 @@ export function migrateProject(input) {
     settings,
     segments,
     cast: Array.isArray(input.cast)
-      ? input.cast.filter((entry) => entry && String(entry.name || "").trim()).slice(0, 40).map((entry) => ({ name: String(entry.name).trim().slice(0, 32), voice: String(entry.voice || "") }))
+      ? input.cast.filter((entry) => entry && String(entry.name || "").trim()).slice(0, 40).map((entry) => ({ name: String(entry.name).trim().slice(0, 32), voice: String(entry.voice || ""), ...roleTone(entry) }))
       : [],
   };
+}
+
+/** Tone limits shared by lines, roles and the script defaults. */
+export const TONE_LIMITS = { rate: [-50, 50], pitch: [-30, 30], volume: [-50, 50] };
+
+/**
+ * A role's own default speed, pitch and volume for its new lines. Only the keys the user set for the role
+ * are present; a missing key follows the script's default.
+ */
+export function roleTone(entry) {
+  const out = {};
+  for (const [key, [min, max]] of Object.entries(TONE_LIMITS)) {
+    if (entry?.[key] === undefined || entry[key] === null || entry[key] === "") continue;
+    const value = Number(entry[key]);
+    if (Number.isFinite(value)) out[key] = Math.max(min, Math.min(max, Math.round(value)));
+  }
+  return out;
 }
 
 export function splitImportedText(text, mode, delimiter) {

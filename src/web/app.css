@@ -306,7 +306,10 @@ body[data-editor-width="full"] .editor-inner { max-width: none; }
 }
 .cast-card .voice-btn:hover { color: var(--accent); background: var(--hover); }
 .cast-card .voice-btn svg { width: 12px; height: 12px; }
-.cast-card .count { font-size: 11px; color: var(--text-3); }
+.cast-card .count { font-size: 11px; color: var(--text-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cast-card .cast-voice { display: flex; align-items: center; gap: 4px; min-width: 0; }
+.cast-card .cast-voice .voice-btn { min-width: 0; }
+.cast-card .role-tone { flex: none; height: 18px; padding: 0 6px; font-size: 11px; }
 .cast-card .tools { display: flex; gap: 2px; }
 .cast-card.playing { border-color: var(--spk); box-shadow: 0 0 0 3px color-mix(in srgb, var(--spk) 18%, transparent); }
 .cast-add {

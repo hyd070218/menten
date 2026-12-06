@@ -1,5 +1,5 @@
 import { api } from "./api.js";
-import { migrateProject, newProject, createSpeech, DEFAULT_SETTINGS } from "../shared/project.js";
+import { migrateProject, newProject, createSpeech, DEFAULT_SETTINGS, roleTone } from "../shared/project.js";
 import { ProjectHistory } from "../shared/editing.js";
 import { voicePersonName } from "../shared/voices.js";
 import { debounce } from "./dom.js";
@@ -46,7 +46,7 @@ function voiceNameFromShort(shortName) {
 
 /** Normalise speakers and the cast list in place. Old 3.x projects only have per-line voices. */
 export function ensureCast(target) {
-  const cast = Array.isArray(target.cast) ? target.cast.filter((entry) => entry && String(entry.name || "").trim()).map((entry) => ({ name: String(entry.name).trim().slice(0, 32), voice: String(entry.voice || "") })) : [];
+  const cast = Array.isArray(target.cast) ? target.cast.filter((entry) => entry && String(entry.name || "").trim()).map((entry) => ({ name: String(entry.name).trim().slice(0, 32), voice: String(entry.voice || ""), ...roleTone(entry) })) : [];
   const names = new Set(cast.map((entry) => entry.name));
   for (const segment of target.segments) {
     if (segment.type !== "speech") continue;

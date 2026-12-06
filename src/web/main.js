@@ -12,7 +12,7 @@ import {
   insertAfter, insertLine, insertSegments, setSpeaker, deleteLines, toggleLines, repeatBlock, pauseMenu, readAsPassage, alternateSpeakers, insertFlow,
   writeMode, setWriteMode, setLineFlow,
 } from "./editor.js";
-import { buildTranscript, replaceText } from "./ops.js";
+import { buildTranscript, replaceText, reassignSpeaker } from "./ops.js";
 import { initCast, renderCast, setSpeakerVoice, ensureSpeakerForNewProject } from "./cast.js";
 import { initInspector, renderInspector, inspectorEditing, focusInspectorField } from "./inspector.js";
 import { initVoicePicker, openVoicePicker } from "./voice-picker.js";
@@ -518,7 +518,7 @@ async function addSpeakerFlow(ids = []) {
   commit((p) => {
     entry = castEntry(name, p) || addSpeaker(name, { texts: p.segments.filter((segment) => ids.includes(segment.id)).map((segment) => segment.text), target: p });
     const set = new Set(ids);
-    for (const segment of p.segments) if (set.has(segment.id) && segment.type === "speech") { segment.speaker = entry.name; segment.voice = entry.voice; }
+    for (const segment of p.segments) if (set.has(segment.id) && segment.type === "speech") reassignSpeaker(segment, entry, p);
   }, { kind: "cast" });
   toast(`已添加角色「${entry.name}」`, { detail: `声音：${voiceSummary(entry.voice).name} · ${voiceSummary(entry.voice).meta}`, actions: [{ label: "换声音", run: () => document.querySelector(`.cast-card[data-name="${CSS.escape(entry.name)}"] .voice-btn`)?.click() }] });
 }

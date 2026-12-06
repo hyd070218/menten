@@ -1,7 +1,7 @@
 import { $, el, escapeHtml, fmtSeconds, openMenu, toast, autoGrow, confirmDialog } from "./dom.js";
 import { icon } from "./icons.js";
 import { state, tab, project, commit, castInfo, castEntry, speakerColor, addSpeaker, emit, NARRATOR } from "./store.js";
-import { nextSpeaker, speakerAbove, segmentFlow, lineDefaults, makeLine, speakerPrefix, analyzeDraft, unitsToSegments, duplicateSegments, joinText } from "./ops.js";
+import { nextSpeaker, speakerAbove, segmentFlow, lineDefaults, roleToneIn, reassignSpeaker, makeLine, speakerPrefix, analyzeDraft, unitsToSegments, duplicateSegments, joinText } from "./ops.js";
 import { describeAnalysis } from "../shared/script-analyzer.js";
 import { splitSpeechAt, matchesSegment } from "../shared/editing.js";
 import { BEEP_PRESETS } from "../shared/beeps.js";
@@ -343,7 +343,7 @@ function onInput(event) {
     commit((p) => {
       const entry = castEntry(speaker, p) || addSpeaker(speaker, { texts: [value], target: p });
       const s = p.segments.find((x) => x.id === segment.id);
-      s.speaker = entry.name; s.voice = entry.voice; s.text = value;
+      reassignSpeaker(s, entry, p); s.text = value;
     }, { kind: "cast", ids: [segment.id] });
     const caret = Math.max(0, event.target.selectionStart - caretShift);
     event.target.value = value;
@@ -378,7 +378,7 @@ function onPaste(event) {
   commit((p) => {
     const voices = {};
     for (const unit of units) voices[unit.speaker] = (castEntry(unit.speaker, p) || addSpeaker(unit.speaker, { texts: units.filter((u) => u.speaker === unit.speaker).map((u) => u.text), target: p })).voice;
-    const created = unitsToSegments(units, { mode: analysis.kind, voices, ...lineDefaults(p) });
+    const created = unitsToSegments(units, { mode: analysis.kind, voices, ...lineDefaults(p), toneFor: roleToneIn(p) });
     const own = p.segments[index];
     if (!before.trim() && !after.trim()) {
       p.segments.splice(index, 1, ...created);
@@ -540,7 +540,7 @@ export function setSpeaker(ids, name) {
   const idSet = new Set(ids);
   commit((p) => {
     const entry = castEntry(name, p) || addSpeaker(name, { target: p });
-    for (const segment of p.segments) if (idSet.has(segment.id) && segment.type === "speech") { segment.speaker = entry.name; segment.voice = entry.voice; }
+    for (const segment of p.segments) if (idSet.has(segment.id) && segment.type === "speech") reassignSpeaker(segment, entry, p);
   }, { kind: "cast", ids });
   const id = tab().ui.current;
   if (id && document.activeElement?.tagName !== "TEXTAREA") focusLine(id);
@@ -555,7 +555,7 @@ export function readAsPassage(ids) {
     const entry = castEntry(NARRATOR, p) || addSpeaker(NARRATOR, { texts: p.segments.filter((segment) => set.has(segment.id)).map((segment) => segment.text), target: p });
     for (const segment of p.segments) {
       if (!set.has(segment.id) || segment.type !== "speech") continue;
-      segment.speaker = entry.name; segment.voice = entry.voice; segment.flow = "reading";
+      reassignSpeaker(segment, entry, p); segment.flow = "reading";
       if ((Number(segment.pauseAfter) || 0) < 900) segment.pauseAfter = 900;
     }
   }, { kind: "cast", ids });
@@ -580,7 +580,7 @@ export function alternateSpeakers(ids) {
     for (const segment of p.segments) {
       if (!set.has(segment.id) || segment.type !== "speech") continue;
       const entry = entries[turn % 2];
-      segment.speaker = entry.name; segment.voice = entry.voice; segment.flow = "dialogue";
+      reassignSpeaker(segment, entry, p); segment.flow = "dialogue";
       if ((Number(segment.pauseAfter) || 0) === 900) segment.pauseAfter = 650;
       turn += 1;
     }
@@ -629,7 +629,7 @@ export function setLineFlow(ids, mode) {
     segment.flow = "dialogue";
     if (segment.speaker === NARRATOR) {
       const entry = castEntry(nextSpeaker(index - 1, p, "dialogue"), p) || addSpeaker(nextSpeaker(index - 1, p, "dialogue"), { texts: [segment.text], target: p });
-      segment.speaker = entry.name; segment.voice = entry.voice;
+      reassignSpeaker(segment, entry, p);
     }
     if ((Number(segment.pauseAfter) || 0) === 900) segment.pauseAfter = 650;
   }, { kind: "cast", ids });

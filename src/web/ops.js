@@ -1,5 +1,5 @@
 // Script operations shared by the editor, the draft composer and the batch bar.
-import { cloneSegment, classifySpeaker, createSilence, createBeep } from "../shared/project.js";
+import { cloneSegment, classifySpeaker, createSilence, createBeep, roleTone } from "../shared/project.js";
 import { analyzeScript } from "../shared/script-analyzer.js";
 import { project, castEntry, addSpeaker, NARRATOR, newLine } from "./store.js";
 
@@ -100,15 +100,29 @@ export function lastSpeakerBefore(index, target = project()) {
 /** A new line in `flow`; a passage paragraph gets the longer pause between paragraphs. */
 export function makeLine(speaker, text = "", target = project(), { flow = target.settings.scriptMode === "reading" ? "reading" : "dialogue" } = {}) {
   const entry = castEntry(speaker, target) || addSpeaker(speaker, { texts: [text], target });
-  const tone = lineDefaults(target);
+  const tone = lineDefaults(target, entry.name);
   return newLine({ speaker: entry.name, voice: entry.voice, text, flow, ...tone, pauseAfter: speaker === NARRATOR || flow === "reading" ? 900 : 650 });
 }
 
-/** The script's default speed, pitch and volume for new lines. */
-export function lineDefaults(target = project()) {
+/** Speed, pitch and volume for a new line: the role's own settings where it has them, else the script's defaults. */
+export function lineDefaults(target = project(), speaker = "") {
   const settings = target.settings;
-  return { rate: Number(settings.rate) || 0, pitch: Number(settings.pitch) || 0, volume: Number(settings.volume) || 0 };
+  const base = { rate: Number(settings.rate) || 0, pitch: Number(settings.pitch) || 0, volume: Number(settings.volume) || 0 };
+  return speaker ? { ...base, ...roleTone(castEntry(speaker, target)) } : base;
 }
+/**
+ * Give `segment` to `speaker`. A line still at its old role's speed, pitch and volume takes the new role's;
+ * a line someone set by hand keeps its own.
+ */
+export function reassignSpeaker(segment, entry, target = project()) {
+  const before = lineDefaults(target, segment.speaker);
+  const after = lineDefaults(target, entry.name);
+  for (const key of Object.keys(before)) if ((Number(segment[key]) || 0) === before[key]) segment[key] = after[key];
+  segment.speaker = entry.name;
+  segment.voice = entry.voice;
+}
+/** For unitsToSegments: a speaker's own tone settings in `target`. */
+export const roleToneIn = (target) => (speaker) => roleTone(castEntry(speaker, target));
 
 /** Recognise a typed prefix such as "W: " or "Tom: " at the start of a line. */
 export function speakerPrefix(text, target = project()) {
@@ -145,7 +159,7 @@ export function setCueFactory(factory) { cueFactory = { ...cueFactory, ...factor
 export const segmentOrigin = new WeakMap();
 
 /** Build segments from recognised units using a pacing preset. `voices` maps speaker → voice. */
-export function unitsToSegments(units, { pace = "natural", mode = "dialogue", voices = {}, repeatBlocks = true, rate = 0, pitch = 0, volume = 0 } = {}) {
+export function unitsToSegments(units, { pace = "natural", mode = "dialogue", voices = {}, repeatBlocks = true, rate = 0, pitch = 0, volume = 0, toneFor = null } = {}) {
   const out = [];
   let block = [];
   units.forEach((unit, index) => {
@@ -164,7 +178,7 @@ export function unitsToSegments(units, { pace = "natural", mode = "dialogue", vo
     if (unit.role === "question") pauseAfter = Math.max(pauseAfter, 10000);
     if (blockEnd && next && pace !== "answer" && pace !== "shadow") pauseAfter = Math.max(pauseAfter, 1500);
     if (blockEnd && unit.blockGap) pauseAfter = Math.max(pauseAfter, unit.blockGap);
-    const segment = newLine({ speaker: unit.speaker, voice: voices[unit.speaker] || "", text: unit.text, pauseAfter, repeat, rate, pitch, volume, flow: mode === "reading" ? "reading" : "dialogue", title: "" });
+    const segment = newLine({ speaker: unit.speaker, voice: voices[unit.speaker] || "", text: unit.text, pauseAfter, repeat, rate, pitch, volume, ...(toneFor ? toneFor(unit.speaker) : null), flow: mode === "reading" ? "reading" : "dialogue", title: "" });
     segmentOrigin.set(segment, { key: unit.key, pass: 0 });
     out.push(segment);
     if (repeatBlocks && unit.repeatBlock > 1) block.push(segment);

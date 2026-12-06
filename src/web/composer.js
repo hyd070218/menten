@@ -1,7 +1,7 @@
 import { $, el, escapeHtml, debounce, toast, confirmDialog, openMenu } from "./dom.js";
 import { icon } from "./icons.js";
 import { tab, project, commit, castEntry, castInfo, addSpeaker, scheduleSave, SPEAKER_COLORS, rememberVoice } from "./store.js";
-import { analyzeDraft, unitsToSegments, segmentOrigin } from "./ops.js";
+import { analyzeDraft, unitsToSegments, segmentOrigin, roleToneIn } from "./ops.js";
 import { describeAnalysis, NARRATOR } from "../shared/script-analyzer.js";
 import { voiceSummary, suggestVoice, languageOf } from "./voice-model.js";
 
@@ -376,10 +376,14 @@ function draftRate() {
   const chosen = draft().rate;
   return chosen === "" || chosen == null ? Number(project().settings.rate) || 0 : Math.max(-50, Math.min(50, Number(chosen) || 0));
 }
-function buildSegments({ pace = draft().pace, mode = result?.kind || "dialogue", repeatBlocks = draft().repeat !== false, rate = draftRate() } = {}) {
+function buildSegments({ pace = draft().pace, mode = result?.kind || "dialogue", repeatBlocks = draft().repeat !== false, rate = draftRate(), explicitRate = draftRateChosen() } = {}) {
   const voices = Object.fromEntries(draftCast.map((entry) => [entry.name, entry.voice]));
-  return withReadableVoices(unitsToSegments(units, { pace, mode, voices, repeatBlocks, rate, pitch: Number(project().settings.pitch) || 0, volume: Number(project().settings.volume) || 0 }), voices);
+  // An existing role keeps its own speed, pitch and volume, unless a speed was picked here for this draft.
+  const ownTone = roleToneIn(project());
+  const toneFor = (speaker) => { const tone = ownTone(speaker); if (explicitRate) delete tone.rate; return tone; };
+  return withReadableVoices(unitsToSegments(units, { pace, mode, voices, repeatBlocks, rate, pitch: Number(project().settings.pitch) || 0, volume: Number(project().settings.volume) || 0, toneFor }), voices);
 }
+const draftRateChosen = () => !(draft().rate === "" || draft().rate == null);
 
 // An English voice cannot read Chinese. Chinese lines in an English script (the Chinese instructions of a
 // gaokao listening paper, a translated title) are read by a Mandarin voice that suits the speaker instead.
@@ -437,7 +441,7 @@ export async function addDraft({ text = null, position = null } = {}) {
   const target = project();
   const where = position || (fromComposer ? d.position : "end") || "end";
   if (where === "replace" && target.segments.length && !(await confirmDialog({ title: "替换整个稿件？", body: `当前的 ${target.segments.length} 项内容会被新稿件替换。可以用 Ctrl+Z 撤销。`, ok: "替换", danger: true }))) return false;
-  const segments = buildSegments({ pace: fromComposer ? d.pace : "natural", mode: useMode, repeatBlocks: fromComposer ? d.repeat !== false : true, rate: fromComposer ? draftRate() : Number(project().settings.rate) || 0 });
+  const segments = buildSegments({ pace: fromComposer ? d.pace : "natural", mode: useMode, repeatBlocks: fromComposer ? d.repeat !== false : true, rate: fromComposer ? draftRate() : Number(project().settings.rate) || 0, explicitRate: fromComposer && draftRateChosen() });
   const cast = draftCast;
   const anchor = tab().ui.current;
   commit((p) => {
