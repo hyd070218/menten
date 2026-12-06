@@ -219,8 +219,8 @@ export async function loadWorkspace() {
     latinFont: typeof prefs.latinFont === "string" ? prefs.latinFont.slice(0, 120) : "",
     cjkFont: typeof prefs.cjkFont === "string" ? prefs.cjkFont.slice(0, 120) : "",
     favoriteMedia: Array.isArray(prefs.favoriteMedia) ? prefs.favoriteMedia.filter((id) => typeof id === "string").slice(0, 100) : [],
-    recentCues: Array.isArray(prefs.recentCues) ? prefs.recentCues.filter((id) => typeof id === "string" && id).slice(0, 8) : [],
-    recentMusic: Array.isArray(prefs.recentMusic) ? prefs.recentMusic.filter((id) => typeof id === "string" && id).slice(0, 8) : [],
+    recentCues: Array.isArray(prefs.recentCues) ? prefs.recentCues.filter((id) => typeof id === "string" && id).slice(0, RECENT_MEDIA) : [],
+    recentMusic: Array.isArray(prefs.recentMusic) ? prefs.recentMusic.filter((id) => typeof id === "string" && id).slice(0, RECENT_MEDIA) : [],
     insertPlace: prefs.insertPlace === "before" ? "before" : "after",
     exportPreset: ["standard", "high", "ultra", "lossless", "custom"].includes(prefs.exportPreset) ? prefs.exportPreset : "high",
   });
@@ -249,11 +249,13 @@ export function rememberVoice(name) {
   state.prefs.recents = [name, ...state.prefs.recents.filter((item) => item !== name)].slice(0, 16);
   scheduleSave();
 }
+/** How many recently used cues (and, separately, music files) the 插入 menu keeps. */
+export const RECENT_MEDIA = 3;
 /** Remember a cue or music file the user picked; the newest cue also becomes the one "插入 → 提示音" uses. */
 export function rememberMedia(kind, id) {
   if (!id) return;
   const key = kind === "cue" ? "recentCues" : "recentMusic";
-  state.prefs[key] = [id, ...state.prefs[key].filter((item) => item !== id)].slice(0, 8);
+  state.prefs[key] = [id, ...state.prefs[key].filter((item) => item !== id)].slice(0, RECENT_MEDIA);
   if (kind === "cue") state.prefs.defaultCue = id;
   scheduleSave();
   emit("prefs", key);

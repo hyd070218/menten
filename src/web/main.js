@@ -3,7 +3,7 @@ import { loadIcons, setIcon } from "./icons.js";
 import { api } from "./api.js";
 import {
   state, tab, project, on, commit, undo, loadWorkspace, openTab, switchTab, closeTab, blankProject, setPref,
-  castEntry, castInfo, addSpeaker, speakerColor, voiceForSegment, flushSave, scheduleSave, rememberMedia,
+  castEntry, castInfo, addSpeaker, speakerColor, voiceForSegment, flushSave, scheduleSave, rememberMedia, RECENT_MEDIA,
 } from "./store.js";
 import { setVoices, getVoice, voiceSummary } from "./voice-model.js";
 import { Player } from "./player.js";
@@ -549,8 +549,8 @@ function insertMenu(anchor, { index = null, compact = false } = {}) {
   const at = index ?? target.segments.findIndex((item) => item.id === tab().ui.current);
   const where = at < 0 ? (below ? "末尾" : "开头") : below ? "下方" : "上方";
   const reopen = (value) => { setPref("insertPlace", value); insertMenu(anchor, { index, compact }); };
-  const cues = recentMedia("cue", 4);
-  const music = recentMedia("music", 3);
+  const cues = recentMedia("cue", RECENT_MEDIA);
+  const music = recentMedia("music", RECENT_MEDIA);
   const nameOf = (item) => item.title || item.filename || "音效";
   openMenu(anchor, [
     { label: "位置", choices: [
