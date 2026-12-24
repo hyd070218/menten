@@ -1,0 +1,35 @@
+{
+  "name": "guantian",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "观天 · 浑天仪 —— 明制浑仪三维交互数字展品",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview --port 4173",
+    "test": "vitest run",
+    "test:e2e": "node tests/e2e/run.mjs",
+    "model": "bash scripts/modeling/build_all.sh",
+    "pack:models": "node scripts/generation/pack-models.mjs",
+    "pack:offline": "node scripts/generation/pack-offline.mjs"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "astronomy-engine": "^2.1.19",
+    "meshoptimizer": "^1.3.0",
+    "three": "^0.188.0"
+  },
+  "devDependencies": {
+    "@gltf-transform/core": "^4.5.1",
+    "@gltf-transform/extensions": "^4.5.1",
+    "@gltf-transform/functions": "^4.5.1",
+    "@types/node": "^26.6.12",
+    "@types/three": "^0.188.0",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.5",
+    "vitest": "^5.1.2"
+  }
+}
