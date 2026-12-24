@@ -73,14 +73,14 @@ def finger(p, r, talon=.045, k=.006, tdir=None):
 
 def grip_paw(w, wrist, sg=1):
     """托举地平环的前爪：掌心抵住环底，四趾扣外弧面，拇趾扣内弧面。"""
-    um = ring_u(.806, w); uo = ring_u(H['ro'], w); ui = ring_u(H['ri'], w); c = np.array([um-.012, VR0-.026, w]); wr = np.asarray(wrist, float); P = []
+    um = ring_u(.806, w); uo = ring_u(H['ro'], w); ui = ring_u(H['ri'], w); c = np.array([um-.016, VR0-.040, w]); wr = np.asarray(wrist, float); P = []
     rd = unit([RC-um, 0, -w]); tg = np.array([rd[2], 0, -rd[0]])*(1 if w >= 0 else 1)            # rd: 指向环心；tg: 环切向
-    P.append(ellipsoid(c, (.050, .027, .046), .012, np.column_stack([rd, [0, 1, 0], np.cross(rd, [0, 1, 0])])))
+    P.append(ellipsoid(c, (.050, .029, .046), .012, np.column_stack([rd, [0, 1, 0], np.cross(rd, [0, 1, 0])])))
     P.append(tube([wr, wr*.45+c*.55-[0, .012, 0], c-[0, .008, 0]], [.034, .031, .034], .016))
     for i, f in enumerate((-1.5, -.5, .5, 1.5)):
-        o = c-rd*.026+tg*f*.021+np.array([0, .002, 0]); e = c+tg*f*.031; q = e-rd*(um-uo+.012-.012+.022); q = np.array([q[0], VR0+.004, q[2]])
-        g = q+np.array([0, .040-.006*abs(f), 0])-rd*.004; P += finger([o, (o+q)/2+np.array([0, -.020, 0])-rd*.004, q-rd*.006, g], .0112, .040, .006, tdir=rd*1.2+np.array([0, .15, 0]))
-    o = c+rd*.036; q = c+rd*(ui-um+.012+.018); q = np.array([q[0], VR0+.002, q[2]]); P += finger([o, (o+q)/2+np.array([0, -.016, 0]), q, q+np.array([0, .030, 0])], .0118, .036, .006, tdir=-rd+np.array([0, .1, 0]))
+        o = c-rd*.026+tg*f*.021; e = c+tg*f*.031; q = e-rd*(um-uo+.004+.024); q = np.array([q[0], VR0-.004, q[2]])
+        g = q+np.array([0, .046-.006*abs(f), 0])-rd*.001; P += finger([o, (o+q)/2+np.array([0, -.012, 0])-rd*.008, q-rd*.004, g], .0112, .040, .006, tdir=rd*1.2+np.array([0, .15, 0]))
+    o = c+rd*.036; q = c+rd*(ui-um+.016+.020); q = np.array([q[0], VR0-.004, q[2]]); P += finger([o, (o+q)/2+np.array([0, -.010, 0]), q, q+np.array([0, .036, 0])], .0118, .036, .006, tdir=-rd+np.array([0, .1, 0]))
     return P
 
 def open_paw(c, fwd, up, r=.0125, sc=1.0, spread=1.05, curl=.45):
@@ -126,6 +126,9 @@ def body_prims():
     def ring(p):
         r = np.hypot(RC-p[:, 0], p[:, 2]); q = np.column_stack([np.abs(r-(H['ro']+H['ri'])/2)-(H['ro']-H['ri'])/2-.0006, np.abs(p[:, 1]-(VR0+VR1)/2)-H['h']/2-.0006]); return np.minimum(q.max(1), 0)+np.linalg.norm(np.maximum(q, 0), axis=1)
     P.append(Prim((.6, VR0-.01, -.6), (.95, VR1+.01, .4), ring, .0008, 's'))
+    def pad(p):                                                          # 环底正下方只留掌心接触，其余切出净空
+        r = np.hypot(RC-p[:, 0], p[:, 2]); return np.maximum(np.abs(r-(H['ro']+H['ri'])/2)-(H['ro']-H['ri'])/2-.004, np.abs(p[:, 1]-VR0)-.005)
+    P.append(Prim((.6, VR0-.01, -.6), (.95, VR0+.01, .4), pad, .002, 's'))
     return P
 
 if __name__ == '__main__':

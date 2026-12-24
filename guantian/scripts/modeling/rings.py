@@ -92,7 +92,7 @@ def build():
     r.line('outer', -0.0335, 0.0010, 0.0009); r.line('outer', 0.0335, 0.0010, 0.0009)
     k = np.arange(1440)
     r.ticks('outer', -0.0325, -0.0255, np.where(k % 60 == 30, 1.0, np.where(k % 20 == 10, 0.6, 0)), 0, w=0.0009, d=0.0009)
-    r.glyphs('outer', -0.0245, 0.032, [(i*np.pi/12, text(c, 0.046, 0, 0.0035, bold=0.008)) for i, c in enumerate(I['directions24'])], d=0.0017, lip=0.0005)
+    r.glyphs('outer', -0.0245, 0.032, [(i*np.pi/12, text(c, 0.034 if c in '子午' else 0.046, 0, 0.0035, bold=0.008)) for i, c in enumerate(I['directions24'])], d=0.0017, lip=0.0005)
     r.line('inner', -0.037, 0.0009, 0.0008); r.line('inner', 0.037, 0.0009, 0.0008)
     r.glyphs('inner', -0.0355, 0.0355, [(i*np.pi/6+rad(3.2), text(I['fenye'][c], 0.021, 0, 0, vertical=True)) for i, c in enumerate(I['shichen'])], d=0.0011, lip=0.00035)
     rm = (H['ro']+H['ri'])/2
@@ -147,19 +147,10 @@ def build():
     hor_cut = hor_p-slotH
     cutM = (cyl(rm+GAP, -h2-GAP, h2+GAP, 480)-cyl(0.60, -h2-0.01, h2+0.01, 240)).transform(np.hstack([WP.T, np.zeros((3, 1))]))
     me, mw = me-cutM, mw-cutM
-    rme = (Me['ri']+E['ro'])/2                           # 赤道 × 子午：子午环内缘开口容纳赤道环外半
-    cutE = cyl(E['ro']+GAP, -e2-GAP, e2+GAP, 480)-cyl(rme-GAP, -e2-0.01, e2+0.01, 480)
-    me, mw = me-cutE, mw-cutE
-    slotE = (box(0, 0, 0, 2*m1+2*GAP, 0.3, 2)-box(0, 0, 0, 2*m0-2*GAP, 0.4, 3))-cyl(rme+0.0, -0.2, 0.2, 480)
-    slotE = (box(0, 0, 0, 2*m1+2*GAP, 0.3, 2)-box(0, 0, 0, 2*m0-2*GAP, 0.4, 3)) ^ (cyl(1.0, -0.2, 0.2, 240)-cyl(rme+GAP, -0.3, 0.3, 480))
-    feq_c = feq-slotE.scale([1, 1, 1])
-    # 赤道环 × 地平环（东西点）
-    rhe = (H['ri']+E['ro'])/2
+    # 天常赤道环贯通；子午环内缘、地平环内缘各开一口容纳其外半（开口榫）
     WT = np.hstack([WP.T, np.zeros((3, 1))])
-    cutHE = cyl(E['ro']+GAP, -e2-GAP, e2+GAP, 480)-cyl(rhe-GAP, -0.2, 0.2, 480)
-    hor_cut = hor_cut-(cutHE ^ box(0, 0, 0, 2, 0.2, 0.5))
-    slotEq = (cyl(1.0, -h2-GAP, h2+GAP, 240)-cyl(rhe-0.0, -0.2, 0.2, 480)).transform(WT)
-    # 赤道环外侧高于 rhe 部分在地平环体内由地平环开槽容纳，无须再切
+    cutE = cyl(E['ro']+GAP, -e2-GAP, e2+GAP, 600)
+    me, mw = me-cutE, mw-cutE; hor_cut = hor_cut-cutE; feq_c = feq
     P['liuhe.horizon'] = (p2w(hor_cut), 'world')
     # 极枢座
     def bearing(sg):
@@ -202,6 +193,7 @@ def build():
     P['liuhe.meridian.e'] = (me-holesM-hp, 'polar'); P['liuhe.meridian.w'] = (mw-holesM-hp, 'polar')
     P['liuhe.equator'] = (feq_c-hp, 'polar')
     P['liuhe.horizon'] = (P['liuhe.horizon'][0]-p2w(hp), 'world')
+    pins = pins-w2p(P['liuhe.horizon'][0])-P['liuhe.meridian.e'][0]-P['liuhe.meridian.w'][0]-P['liuhe.equator'][0]      # 钉帽贴合环面
     P['liuhe.keys'] = (keys, 'polar'); P['liuhe.pins'] = (pins, 'polar')
 
     # ═════════════ 三辰仪 ═════════════
@@ -288,7 +280,7 @@ def build():
             hh = addk(hh, rod(q+[0, 0, .01], q-[0, 0, 2*z+.01], 0.0042)); sp = addk(sp, rivet(q, Z, 0.00415, 2*z, both=True))
     fl = None
     for sg in (1, -1): fl = addk(fl, cyl(Sl['flangeR']+GAP, 0.6962, 0.72, 80) if sg > 0 else cyl(Sl['flangeR']+GAP, 0.6962, 0.72, 80).rotate([180, 0, 0]))
-    fl = fl+(cyl(0.0133, 0.64, 0.75, 64)+cyl(0.0133, 0.64, 0.75, 64).rotate([180, 0, 0]))
+    fl = fl+(cyl(0.0100, 0.64, 0.75, 64)+cyl(0.0100, 0.64, 0.75, 64).rotate([180, 0, 0]))
     # 环间榫接：赤道环贯通；二至环、二分环于赤道处开内半口；黄道环抵接
     ra = (Eq['ro']+Eq['ri'])/2; g2 = Eq['h']/2
     cutInner = cyl(ra+GAP, -g2-GAP, g2+GAP, 480)-cyl(0.6, -0.1, 0.1, 240)
@@ -349,16 +341,16 @@ def build():
         kb = kb-rod(q, q2, 0.0036); hy = hy+rod(q+[.01, 0, 0], q2-[.01, 0, 0], 0.0036)
         keysY = keysY+kb+rivet(q, X, 0.00355, 2*y1, both=True)
     P['siyou.ring.a'] = (ya-hy, 'polar'); P['siyou.ring.b'] = (yb-hy, 'polar')
-    P['siyou.plate.a'] = (pa-hy, 'polar'); P['siyou.plate.b'] = (pb-hy, 'polar'); P['siyou.keys'] = (keysY, 'polar')
+    P['siyou.plate.a'] = ((pa-hy).refine_to_length(0.05), 'polar'); P['siyou.plate.b'] = ((pb-hy).refine_to_length(0.05), 'polar'); P['siyou.keys'] = (keysY, 'polar')
     def shaft(sg):
         m = box(0, 0.6345, 0, 2*Pl['off']-0.0003, 0.0185, 0.042, 0.0012)-hy
-        m = m+cyl(0.0185, 0.6435, 0.6535, 56, 0.001)+cyl(Sh['r'], 0.640, Sh['r1'], 56, 0.0012)
-        m = m-box(0, 0.8145, 0, 0.0052, 0.0092, 0.06)
+        m = m+cyl(0.0160, 0.6435, 0.6535, 56, 0.001)+cyl(Sh['r'], 0.640, Sh['r1'], 56, 0.0012)
+        m = m-box(0, 0.8145, 0, 0.0050, 0.0092, 0.06)
         return m if sg > 0 else m.rotate([180, 0, 0])
     for sg, nm in ((1, 'n'), (-1, 's')):
         P['siyou.shaft.'+nm] = (shaft(sg), 'polar')
-        w = (cyl(0.0215, 0.8028, 0.8078, 64, 0.0008, r_in=Sh['r']+0.0002)                        # 铜垫圈
-             + m3.Manifold.hull_points(np.array([[x, y, z] for x in (-0.0024, 0.0024) for y, z in ((0.8102, -0.024), (0.8186, -0.024), (0.8102, 0.024), (0.8160, 0.024))])))
+        w = (cyl(0.0175, 0.8028, 0.8078, 64, 0.0008, r_in=Sh['r']+0.0002)                        # 铜垫圈
+             + m3.Manifold.hull_points(np.array([[x, y, z] for x in (-0.0024, 0.0024) for y, z in ((0.8102, -0.021), (0.8186, -0.021), (0.8102, 0.021), (0.8160, 0.021))])))
         P['siyou.wedge.'+nm] = (w if sg > 0 else w.rotate([180, 0, 0]), 'polar')
     # 窥管：外方内圆，沿 +Y'，绕 X' 俯仰
     s = Tb['s']; hl = Tb['half']
@@ -373,7 +365,7 @@ def build():
     for sg in (1, -1):
         cone = revolve([(0, hl-0.0032), (bore, hl-0.0032), (bore+0.0042, hl+0.001), (0, hl+0.001)], 72)
         t = t-(cone if sg > 0 else cone.rotate([180, 0, 0]))
-    P['siyou.tube'] = (t, 'polar')
+    P['siyou.tube'] = (t.refine_to_length(0.035), 'polar')                                          # 加密管壁，令孔内遮蔽自然衰减
     tr = None
     for sg in (1, -1):
         c = cyl(Tb['trunnion'], s/2, Pl['off']+Pl['t']+0.0002, 48)+cyl(0.0175, Pl['off']+Pl['t']+0.0002, Pl['off']+Pl['t']+0.0052, 56, 0.0014)

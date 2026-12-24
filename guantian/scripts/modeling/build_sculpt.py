@@ -14,9 +14,11 @@ SPEC = {
     'rock': (.0015, base.rock_prims, (46000, 15000, 4500), base), 'foot': (.0016, base.foot_prims, (34000, 11000, 2600), base),
     'spout': (.0007, base.spout_prims, (14000, 5000, 1400), base),
     'panel_outer': (0, base.panel_outer, (64000, 22000, 6000), base), 'panel_scroll': (0, base.panel_scroll, (22000, 8000, 2200), base) }
+def dimkey(k):                                           # 只把相关尺寸计入缓存键
+    from dims import D; q = [D['center'], D['base'], D['liuhe']['horizon'], D['mountain']]+([D['liuhe']['meridian']] if k == 'saddle' else []); return str(q)
 def go(k):
     h, fn, lods, mod = SPEC[k]; t = time.time(); path = os.path.join(OUT, k+'.npz')
-    sig = hashlib.sha1((open(mod.__file__).read()+open(sdf.__file__).read()+open(bake.__file__).read()+open(os.path.join(ROOT, 'src/data/dimensions.json')).read()+str(SPEC[k][0])+str(lods)).encode()).hexdigest()
+    sig = hashlib.sha1((open(mod.__file__).read()+open(sdf.__file__).read()+open(bake.__file__).read()+dimkey(k)+str(SPEC[k][0])+str(lods)).encode()).hexdigest()
     if os.path.exists(path) and str(np.load(path)['h']) == sig: print(k, '缓存'); return
     if k.startswith('panel'): V, N, F = fn().mesh(0)
     else: V, N, F = polygonize(fn(), h); V, N, F, c = largest(V, N, F, .0004)

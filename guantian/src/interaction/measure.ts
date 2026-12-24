@@ -1,0 +1,37 @@
+import * as THREE from 'three';
+import type { App } from '../core/app';
+import type { Hit } from './picker';
+import { Lines } from '../scene/overlay';
+export type MeasureTool = 'dist' | 'angle' | 'radius' | 'box' | 'coord';
+export interface Measure { id: number; tool: MeasureTool; title: string; rows: [string, string][]; at: THREE.Vector3 }
+const mm = (v: number) => v >= 1 ? `${v.toFixed(4)} m` : `${(v * 1000).toFixed(2)} mm`;
+/** 测量：所有数值均由命中的真实网格几何计算，得到的是“模型测量值”，并非文物实测。 */
+export class MeasureKit {
+  tool: MeasureTool = 'dist'; list: Measure[] = []; pend: THREE.Vector3[] = []; lines = new Lines(600, { width: 1.6, hidden: .35 }); onChange: (() => void) | null = null; private n = 0; private C = new THREE.Color(0xE6C687); private J = new THREE.Color(0x8fc4ad); private geo: { a: THREE.Vector3; b: THREE.Vector3; c: THREE.Color }[] = [];
+  constructor(private app: App) { app.overlay.add(this.lines); }
+  setTool(t: MeasureTool) { this.tool = t; this.pend = []; this.redraw(); this.onChange?.(); }
+  hint() { const k = this.pend.length; return { dist: ['点击模型上的第一点', '点击第二点'][k], angle: ['点击角的一边端点', '点击角的顶点', '点击另一边端点'][k], radius: '点击任意环面、轴或孔壁，由该处几何自动拟合圆', box: '点击零件，量取包围尺寸', coord: '点击模型，读取坐标' }[this.tool]!; }
+  tap(h: Hit) {
+    const p = h.point.clone(); if (this.tool === 'coord') { const c = this.app.ins.pivot('liuhe'); const q = p.clone().sub(c); this.push('坐标', [['东 X', mm(p.x)], ['上 Y', mm(p.y)], ['南 Z', mm(p.z)], ['距仪心', mm(q.length())], ['所在零件', h.node.part.name]], p); this.cross(p); return this.done(); }
+    if (this.tool === 'box') { const b = this.app.ins.bounds(h.node.part.id), s = b.getSize(new THREE.Vector3()); this.push(h.node.part.name + ' 包围尺寸', [['东西 X', mm(s.x)], ['上下 Y', mm(s.y)], ['南北 Z', mm(s.z)]], b.getCenter(new THREE.Vector3()).setY(b.max.y)); this.boxLines(b); return this.done(); }
+    if (this.tool === 'radius') { const r = this.fit(h); if (!r) { this.push('未能拟合', [['说明', '此处曲面不足以确定圆，请点环面、轴或孔壁']], p); return this.done(); } this.push(r.kind, [['半径', mm(r.r)], ['直径', mm(r.r * 2)], ['拟合残差', mm(r.err)], ['所在零件', h.node.part.name]], p); const u = new THREE.Vector3().crossVectors(r.n, Math.abs(r.n.y) < .9 ? new THREE.Vector3(0, 1, 0) : new THREE.Vector3(1, 0, 0)).normalize(), v = new THREE.Vector3().crossVectors(r.n, u); let a = r.c.clone().addScaledVector(u, r.r); for (let i = 1; i <= 96; i++) { const t = i / 96 * Math.PI * 2, b = r.c.clone().addScaledVector(u, r.r * Math.cos(t)).addScaledVector(v, r.r * Math.sin(t)); this.geo.push({ a, b, c: this.J }); a = b; } this.geo.push({ a: r.c, b: p, c: this.C }); return this.done(); }
+    this.pend.push(p); if (this.tool === 'dist' && this.pend.length === 2) { const [a, b] = this.pend, d = b.clone().sub(a); this.push('两点距离', [['距离', mm(d.length())], ['ΔX 东', mm(d.x)], ['ΔY 上', mm(d.y)], ['ΔZ 南', mm(d.z)]], a.clone().lerp(b, .5)); this.geo.push({ a, b, c: this.C }); this.cross(a); this.cross(b); return this.done(); }
+    if (this.tool === 'angle' && this.pend.length === 3) { const [a, o, b] = this.pend, t = a.clone().sub(o).angleTo(b.clone().sub(o)) * 180 / Math.PI; this.push('三点夹角', [['角度', t.toFixed(3) + '°'], ['合古度', (t * 365.25 / 360).toFixed(3) + ' 度']], o); this.geo.push({ a, b: o, c: this.C }, { a: o, b, c: this.C }); return this.done(); }
+    this.redraw(); this.onChange?.();
+  }
+  /** 在命中点邻域取同一光滑曲面的顶点：平面环取内外缘圆，柱面取截面圆。最小二乘拟合。 */
+  private fit(h: Hit) {
+    const g = h.node.mesh.geometry, P = g.getAttribute('position'), M = h.node.mesh.matrixWorld, inv = M.clone().invert(), p = h.point.clone().applyMatrix4(inv), n = h.normal.clone().transformDirection(inv), N = g.getAttribute('normal'); const ax = [new THREE.Vector3(0, 1, 0), new THREE.Vector3(1, 0, 0), new THREE.Vector3(0, 0, 1), new THREE.Vector3(-Math.sin(.41286), Math.cos(.41286), 0)]; const hz = Math.abs(n.dot(new THREE.Vector3(0, 0, 0))); void hz; let best: { c: THREE.Vector3; r: number; n: THREE.Vector3; err: number; kind: string } | null = null; const v = new THREE.Vector3(), m = new THREE.Vector3(), tmp = new THREE.Vector3();
+    for (const a of ax) { const flat = Math.abs(n.dot(a)) > .97, side = Math.abs(n.dot(a)) < .2; if (!flat && !side) continue; const h0 = p.dot(a), u = tmp.crossVectors(a, Math.abs(a.y) < .9 ? new THREE.Vector3(0, 1, 0) : new THREE.Vector3(1, 0, 0)).normalize().clone(), w = new THREE.Vector3().crossVectors(a, u); const X: number[] = [], Y: number[] = []; const px = p.dot(u), py = p.dot(w), near = flat ? .0045 : .0025;
+      if (flat) continue; for (let i = 0; i < P.count; i++) { v.fromBufferAttribute(P, i); if (Math.abs(v.dot(a) - h0) > .03) continue; m.fromBufferAttribute(N, i); if (Math.abs(m.dot(a)) > .12) continue; const x = v.dot(u), y = v.dot(w); X.push(x); Y.push(y); } if (X.length < 24) continue; const f = circ(X, Y); if (!f) continue; const R = Math.hypot(px - f[0], py - f[1]); let e = 0, k = 0; const XX: number[] = [], YY: number[] = []; X.forEach((x, i) => { const r = Math.hypot(x - f[0], Y[i] - f[1]); if (Math.abs(r - R) < Math.max(near, R * .012)) { XX.push(x); YY.push(Y[i]); } }); if (XX.length < 16) continue; const q = circ(XX, YY); if (!q) continue; XX.forEach((x, i) => { e += (Math.hypot(x - q[0], YY[i] - q[1]) - q[2]) ** 2; k++; }); const err = Math.sqrt(e / k); if (err > q[2] * .03 || Math.abs(Math.hypot(px - q[0], py - q[1]) - q[2]) > q[2] * .04 + .001) continue; if (!best || err < best.err) best = { c: u.clone().multiplyScalar(q[0]).addScaledVector(w, q[1]).addScaledVector(a, h0).applyMatrix4(M), r: q[2], n: a.clone().transformDirection(M), err, kind: '圆柱面拟合' }; }
+    return best;
+  }
+  private boxLines(b: THREE.Box3) { const c = [0, 1, 2, 3, 4, 5, 6, 7].map(i => new THREE.Vector3(i & 1 ? b.max.x : b.min.x, i & 2 ? b.max.y : b.min.y, i & 4 ? b.max.z : b.min.z)); for (const [i, j] of [[0, 1], [2, 3], [4, 5], [6, 7], [0, 2], [1, 3], [4, 6], [5, 7], [0, 4], [1, 5], [2, 6], [3, 7]]) this.geo.push({ a: c[i], b: c[j], c: this.J }); }
+  private cross(p: THREE.Vector3) { const s = this.app.rig.radius * .008; for (const d of [new THREE.Vector3(s, 0, 0), new THREE.Vector3(0, s, 0), new THREE.Vector3(0, 0, s)]) this.geo.push({ a: p.clone().sub(d), b: p.clone().add(d), c: this.C }); }
+  private push(title: string, rows: [string, string][], at: THREE.Vector3) { this.list.push({ id: ++this.n, tool: this.tool, title, rows, at }); if (this.list.length > 8) this.list.shift(); }
+  private done() { this.pend = []; this.redraw(); this.onChange?.(); }
+  clear() { this.list = []; this.pend = []; this.geo = []; this.redraw(); this.onChange?.(); }
+  redraw() { this.lines.clearLines(); for (const g of this.geo) this.lines.seg(g.a, g.b, g.c); const s = this.app.rig.radius * .010; for (const p of this.pend) for (const d of [new THREE.Vector3(s, 0, 0), new THREE.Vector3(0, s, 0), new THREE.Vector3(0, 0, s)]) this.lines.seg(p.clone().sub(d), p.clone().add(d), this.C); if (this.pend.length === 2) this.lines.seg(this.pend[0], this.pend[1], this.C, .6); this.lines.commit(); }
+}
+/** Kåsa 最小二乘圆拟合。 */
+export function circ(X: number[], Y: number[]): [number, number, number] | null { const n = X.length; let mx = 0, my = 0; for (let i = 0; i < n; i++) { mx += X[i]; my += Y[i]; } mx /= n; my /= n; let a = 0, b = 0, c = 0, d = 0, e = 0; for (let i = 0; i < n; i++) { const x = X[i] - mx, y = Y[i] - my, z = x * x + y * y; a += x * x; b += x * y; c += y * y; d += x * z; e += y * z; } const D = a * c - b * b; if (Math.abs(D) < 1e-18) return null; const u = (d * c - e * b) / D / 2, v = (a * e - b * d) / D / 2; return [u + mx, v + my, Math.sqrt(u * u + v * v + (a + c) / n)]; }

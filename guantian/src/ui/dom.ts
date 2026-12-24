@@ -1,0 +1,11 @@
+import { icon } from './icons';
+type Kid = Node | string | null | undefined | false;
+export function h<K extends keyof HTMLElementTagNameMap>(tag: K, at: Record<string, any> = {}, ...kids: Kid[]): HTMLElementTagNameMap[K] { const e = document.createElement(tag); for (const k in at) { const v = at[k]; if (v === undefined || v === false) continue; if (k === 'class') e.className = v; else if (k === 'html') e.innerHTML = v; else if (k.startsWith('on')) e.addEventListener(k.slice(2), v); else e.setAttribute(k, v === true ? '' : String(v)); } for (const k of kids) if (k) e.append(k); return e; }
+export const ib = (ic: string, tip: string, on: () => void, cls = 'ib') => h('button', { class: cls, 'data-tip': tip, 'aria-label': tip, html: icon(ic), onclick: on });
+export const chip = (t: string, on: () => void, ic = '', cls = '') => { const b = h('button', { class: 'chip ' + cls, onclick: on }); b.innerHTML = (ic ? icon(ic, 15) : '') + `<span>${t}</span>`; return b; };
+export const sb = (ic: string, tip: string, on: () => void) => h('button', { class: 'sb', title: tip, 'aria-label': tip, html: icon(ic, 16), onclick: on });
+export interface Slider { el: HTMLInputElement; set: (v: number) => void }
+export function slider(min: number, max: number, step: number, v: number, on: (v: number) => void, label = ''): Slider { const el = h('input', { type: 'range', min, max, step, 'aria-label': label }); const p = () => el.style.setProperty('--p', ((+el.value - min) / (max - min) * 100) + '%'); const set = (x: number) => { el.value = String(x); p(); }; set(v); el.addEventListener('input', () => { p(); on(+el.value); }); return { el, set }; }
+export function hold(b: HTMLElement, f: () => void) { let t = 0, d = 260; const run = () => { f(); d = Math.max(45, d * .82); t = window.setTimeout(run, d); }; b.addEventListener('pointerdown', e => { e.preventDefault(); d = 300; run(); }); for (const k of ['pointerup', 'pointerleave', 'pointercancel']) b.addEventListener(k, () => clearTimeout(t)); b.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); f(); } }); }
+export const row = (...k: Kid[]) => h('div', { class: 'row' }, ...k);
+export const lab = (t: string) => h('span', { class: 'lab' }, t);
