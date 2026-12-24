@@ -29,8 +29,9 @@ function steps(id: string): Step[] {
   if (id.startsWith('siyou.wedge')) return [[2, 0, s * .14, 0], [3, 0, s * .34, 0]];
   return [];
 }
-export interface PNode { def: NodeDef; part: Part; obj: THREE.Object3D; mesh: THREE.Mesh; steps: Step[]; home: THREE.Vector3; mat: THREE.MeshStandardMaterial; joint: 'sanchen' | 'siyou' | 'tube' | null; opacity: number; visible: boolean }
+export interface PNode { def: NodeDef; part: Part; obj: THREE.Object3D; mesh: THREE.Mesh; shadow: THREE.Mesh; steps: Step[]; home: THREE.Vector3; mat: THREE.MeshStandardMaterial; joint: 'sanchen' | 'siyou' | 'tube' | null; opacity: number; visible: boolean }
 const ease = (t: number) => { t = Math.min(1, Math.max(0, t)); return t * t * t * (t * (6 * t - 15) + 10); };
+export const SHADOW_LAYER = 1; const SHADOW_MAT = new THREE.MeshBasicMaterial();
 export const SCULPT = /^(support|mountain|base\.(relief|spout|scroll|foot))/;
 
 export class Instrument {
@@ -46,14 +47,20 @@ export class Instrument {
     NODES.forEach((d, i) => {
       const part = PARTS.find(p => p.nodes.test(d.id)); if (!part) throw new Error('零件库缺少节点 ' + d.id);
       const mir = i % 5, mat = makeBronze({ seed: (i * 1.713) % 6, scale: 1, sculpt: SCULPT.test(d.id), hatch: H[part.sys] + (mir * .41), patina: SCULPT.test(d.id) ? .035 : part.sys === 'liuhe' ? .03 : part.sys === 'siyou' ? -.07 : -.02, rough: part.sys === 'siyou' ? -.05 : 0, tone: new THREE.Color().setRGB(1 + ((i * 37) % 11 - 5) * .010, 1 + ((i * 23) % 9 - 4) * .007, 1), capColor: { liuhe: new THREE.Color(.62, .40, .19), sanchen: new THREE.Color(.70, .50, .24), siyou: new THREE.Color(.80, .62, .33), support: new THREE.Color(.50, .33, .18), base: new THREE.Color(.44, .30, .18) }[part.sys].clone().multiplyScalar(1 - mir * .05) });
-      const mesh = new THREE.Mesh(undefined, mat); mesh.castShadow = mesh.receiveShadow = true; mesh.matrixAutoUpdate = false; mesh.matrix.fromArray(d.matrix); const obj = new THREE.Group(); obj.name = d.id; obj.add(mesh);
-      const joint = d.id === 'siyou.tube' ? 'tube' : part.sys === 'sanchen' ? 'sanchen' : part.sys === 'siyou' ? 'siyou' : null; const n: PNode = { def: d, part, obj, mesh, steps: steps(d.id), home: new THREE.Vector3(), mat, joint, opacity: 1, visible: true }; mesh.userData.node = n;
+      const mesh = new THREE.Mesh(undefined, mat); mesh.receiveShadow = true; mesh.matrixAutoUpdate = false; mesh.matrix.fromArray(d.matrix); const shadow = new THREE.Mesh(undefined, SHADOW_MAT); shadow.castShadow = true; shadow.layers.set(SHADOW_LAYER); shadow.matrixAutoUpdate = false; shadow.matrix.copy(mesh.matrix); const obj = new THREE.Group(); obj.name = d.id; obj.add(mesh, shadow);
+      const joint = d.id === 'siyou.tube' ? 'tube' : part.sys === 'sanchen' ? 'sanchen' : part.sys === 'siyou' ? 'siyou' : null; const n: PNode = { def: d, part, obj, mesh, shadow, steps: steps(d.id), home: new THREE.Vector3(), mat, joint, opacity: 1, visible: true }; mesh.userData.node = n;
       (d.group === 'ground' ? this.root : d.group === 'world' ? this.world : joint === 'tube' ? this.jTube : joint === 'siyou' ? this.jSi : joint === 'sanchen' ? this.jSan : this.sys.liuhe).add(obj); this.nodes.push(n); (this.byPart.get(part.id) ?? this.byPart.set(part.id, []).get(part.id)!).push(n);
     });
     this.apply();
   }
   async load(t: Tier, p?: (f: number) => void) { if (!this.geos[t]) this.geos[t] = await loadTier(t, p); this.useTier(t); }
-  useTier(t: Tier) { const g = this.geos[t]; if (!g) return; this.tier = t; for (const n of this.nodes) { n.mesh.geometry = g.get(n.def.mesh)!; } this.version++; }
+  useTier(t: Tier) { const g = this.geos[t]; if (!g) return; this.tier = t; for (const n of this.nodes) { n.mesh.geometry = g.get(n.def.mesh)!; if (this.geos.lo) n.shadow.geometry = this.geos.lo.get(n.def.mesh)!; } this.version++; }
+  /** 运动中按每米所占像素选用精度；静止累积时（still）一律使用当前最高档。 */
+  lod(still: boolean, cam: THREE.Vector3, pxPerRad: number) {
+    const top = this.geos[this.tier]; if (!top) return; const c = new THREE.Vector3(); for (const n of this.nodes) { const g = top.get(n.def.mesh)!; let pick = g; if (!still && this.tier !== 'lo') { const s = g.boundingSphere!; c.copy(s.center).applyMatrix4(n.mesh.matrixWorld); const ppm = pxPerRad / Math.max(c.distanceTo(cam) - s.radius * .8, .02); const t: Tier = ppm > 900 ? this.tier : ppm > 165 ? (this.geos.mid ? 'mid' : this.tier) : 'lo'; pick = this.geos[t]?.get(n.def.mesh) ?? g; } if (n.mesh.geometry !== pick) n.mesh.geometry = pick; }
+  }
+  /** 后台取得中档几何，供运动时使用；失败不影响使用。 */
+  async preload(t: Tier) { if (this.geos[t]) return; try { const g = await loadTier(t); this.geos[t] = g; } catch { /* 忽略 */ } }
   releaseTier(t: Tier) { if (t === this.tier) return; this.geos[t]?.forEach(g => g.dispose()); delete this.geos[t]; }
   /** 由关节角与分解量更新全部变换。分解在关节局部坐标内进行，因此复原后与分解前的机械姿态严格一致。 */
   apply() {
@@ -70,7 +77,7 @@ export class Instrument {
   meshesOf(id: string | null): THREE.Mesh[] { return id ? (this.byPart.get(id) ?? []).filter(n => n.obj.visible).map(n => n.mesh) : []; }
   /** 可见性、透明度（随机透明）逐帧平滑过渡。返回是否仍在变化。 */
   updateFade(dt: number, want: (n: PNode) => number): boolean {
-    let ch = false; for (const n of this.nodes) { const t = this.hidden.has(n.part.id) ? 0 : want(n); let o = this.fade.get(n) ?? 1; if (Math.abs(o - t) > .002) { o += (t - o) * Math.min(1, dt * 9); if (Math.abs(o - t) < .01) o = t; ch = true; } this.fade.set(n, o); n.opacity = o; const u = n.mat.userData.u; if (u.pOpacity.value !== o) { u.pOpacity.value = o; ch = true; } const v = o > .015; if (n.obj.visible !== v) { n.obj.visible = v; ch = true; } n.mesh.castShadow = o > .5; }
+    let ch = false; for (const n of this.nodes) { const t = this.hidden.has(n.part.id) ? 0 : want(n); let o = this.fade.get(n) ?? 1; if (Math.abs(o - t) > .002) { o += (t - o) * Math.min(1, dt * 9); if (Math.abs(o - t) < .01) o = t; ch = true; } this.fade.set(n, o); n.opacity = o; const u = n.mat.userData.u; if (u.pOpacity.value !== o) { u.pOpacity.value = o; ch = true; } const v = o > .015; if (n.obj.visible !== v) { n.obj.visible = v; ch = true; } n.shadow.castShadow = o > .5; }
     return ch;
   }
   setSection(on: boolean, part: string | null = null) { this.section = on; this.sectionPart = part; for (const n of this.nodes) { setSection(n.mat, on); n.mat.userData.u.pClipOn.value = !part || n.part.id === part ? 1 : 0; } this.caps.set(on); }

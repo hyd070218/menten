@@ -5,12 +5,12 @@ import { buildHall, mirror, starChart, noiseTex } from './hall';
 import { buildTerrace, Celestial, type SkyData } from './sky';
 import { Lines } from './overlay';
 import { shared } from '../materials/bronze';
-import type { Instrument } from '../models/instrument';
+import { SHADOW_LAYER, type Instrument } from '../models/instrument';
 /** 环境管理：场景组、灯光、环境反射（由发光面板房间实时烘成 PMREM）、地面倒影与调色。 */
 interface Look { key: [number, number, number]; keyI: number; keyC: number; angle: number; pen: number; rim: [number, number, number]; rimI: number; rimC: number; rim2: [number, number, number]; rim2I: number; rim2C: number; fill: number; env: number; vol: number; volC: number; exp: number; con: number; sat: number; vig: number; bloom: number; lift: [number, number, number]; gain: [number, number, number]; ao: number; dust: number }
 const LOOK: Record<EnvId, Look> = {
   hall: { key: [-2.6, 7.7, 2.9], keyI: 1080, keyC: 0xffe4c4, angle: .46, pen: .75, rim: [3.4, 5.2, -4.6], rimI: 260, rimC: 0xd2dade, rim2: [4.8, 3.4, 3.6], rim2I: 78, rim2C: 0xf6dcc0, fill: .10, env: 1.20, vol: .13, volC: 0xffd7a2, exp: 1.22, con: 1.09, sat: 1.10, vig: .42, bloom: .055, lift: [.010, .010, .013], gain: [1.01, 1, .98], ao: 1, dust: 1 },
-  sky: { key: [3.8, 7.6, 3.8], keyI: 640, keyC: 0xc3d5ee, angle: .55, pen: .9, rim: [-4.4, 4.6, -4.6], rimI: 260, rimC: 0x86a8d6, rim2: [4.6, 1.6, -3.2], rim2I: 34, rim2C: 0xe8cfae, fill: 0, env: .95, vol: 0, volC: 0xffffff, exp: 1.12, con: 1.04, sat: 1.02, vig: .30, bloom: .07, lift: [.006, .008, .014], gain: [.97, 1, 1.05], ao: 1, dust: 0 },
+  sky: { key: [3.8, 7.6, 3.8], keyI: 640, keyC: 0xc3d5ee, angle: .55, pen: .9, rim: [-4.4, 4.6, -4.6], rimI: 260, rimC: 0x86a8d6, rim2: [4.6, 1.6, -3.2], rim2I: 34, rim2C: 0xe8cfae, fill: 0, env: .95, vol: 0, volC: 0xffffff, exp: 1.34, con: 1.05, sat: 1.02, vig: .30, bloom: .07, lift: [.006, .008, .014], gain: [.97, 1, 1.05], ao: 1, dust: 0 },
   lab: { key: [-3.6, 7.0, 4.4], keyI: 560, keyC: 0xfff6ea, angle: .62, pen: 1, rim: [4.2, 4.8, -4.2], rimI: 240, rimC: 0xf2f6ff, rim2: [4.6, 2.6, 4.2], rim2I: 130, rim2C: 0xffffff, fill: .06, env: .98, vol: 0, volC: 0xffffff, exp: .96, con: 1.05, sat: 1.06, vig: .16, bloom: .02, lift: [.004, .004, .004], gain: [1, 1, 1], ao: .85, dust: 0 },
 };
 function envRoom(id: EnvId): THREE.Scene {
@@ -27,7 +27,7 @@ export class Environment {
   private pm: THREE.PMREMGenerator; private maps = new Map<EnvId, THREE.Texture>(); private mirRT: THREE.WebGLRenderTarget; private mirCam = new THREE.PerspectiveCamera(); reflect = true; private base = new THREE.Vector3(); keyScale = 1;
   constructor(private r: THREE.WebGLRenderer, private ins: Instrument) {
     this.pm = new THREE.PMREMGenerator(r); const t = new THREE.Vector3(0, 1.45, 0); for (const l of [this.key, this.rim, this.rim2]) { l.target.position.copy(t); l.decay = 2; this.scene.add(l, l.target); } this.scene.add(this.hemi, this.probe, this.probe.target);
-    this.key.castShadow = true; Object.assign(this.key.shadow, { bias: -.00035, normalBias: .011, radius: 1.7 }); this.key.shadow.camera.near = 2; this.key.shadow.camera.far = 16; this.key.shadow.autoUpdate = false; this.scene.add(ins.root);
+    this.key.castShadow = true; Object.assign(this.key.shadow, { bias: -.00035, normalBias: .011, radius: 1.7 }); this.key.shadow.camera.near = 2; this.key.shadow.camera.far = 16; this.key.shadow.autoUpdate = false; this.key.shadow.camera.layers.set(SHADOW_LAYER); this.scene.add(ins.root);
     this.mirRT = new THREE.WebGLRenderTarget(512, 512, { type: THREE.HalfFloatType, generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter }); mirror.tex.value = this.mirRT.texture;
   }
   envMap(id: EnvId) { let m = this.maps.get(id); if (!m) { const s = envRoom(id); m = this.pm.fromScene(s, .012, .1, 40).texture; s.traverse(o => { const q = o as THREE.Mesh; q.geometry?.dispose(); (q.material as THREE.Material)?.dispose(); }); this.maps.set(id, m); } return m; }
@@ -41,7 +41,7 @@ export class Environment {
     f.name = 'labfloor'; f.receiveShadow = true; G.add(f); const d = new THREE.Mesh(new THREE.SphereGeometry(60, 48, 24), new THREE.ShaderMaterial({ side: THREE.BackSide, depthWrite: false, vertexShader: 'varying vec3 d; void main(){ d=position; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.); }', fragmentShader: 'varying vec3 d; void main(){ float h=normalize(d).y; vec3 c=mix(vec3(.043,.049,.052),vec3(.105,.114,.118),exp(-pow((h-.16)*3.4,2.))); gl_FragColor=vec4(c,1.); }' })); G.add(d); return G;
   }
   use(id: EnvId) {
-    if (!this.groups[id]) { const g = this.groups[id] = this.build(id); this.scene.add(g); }
+    if (!this.groups[id]) { const g = this.groups[id] = this.build(id); g.traverse(o => { if (o.castShadow) o.layers.enable(SHADOW_LAYER); }); this.scene.add(g); }
     for (const k in this.groups) this.groups[k as EnvId]!.visible = k === id; if (this.celestial) this.celestial.group.visible = id === 'sky'; this.cur = id; this.scene.environment = this.envMap(id); this.look = structuredClone(LOOK[id]); this.applyLook();
   }
   setResearch(on: boolean) { this.researchTo = on ? 1 : 0; }
@@ -60,7 +60,7 @@ export class Environment {
     const on = this.reflect && this.cur === 'hall' && !(cam as THREE.OrthographicCamera).isOrthographicCamera && cam.getWorldPosition(new THREE.Vector3()).y > .02 && this.hallFloor; mirror.on.value = on ? 1 : 0; mirror.frame.value = n; if (!on) return;
     const pc = cam as THREE.PerspectiveCamera, m = this.mirCam, sw = Math.min(1024, w >> 1), sh = Math.min(1024, h >> 1); if (this.mirRT.width !== sw || this.mirRT.height !== sh) this.mirRT.setSize(sw, sh);
     const p = pc.getWorldPosition(new THREE.Vector3()), d = pc.getWorldDirection(new THREE.Vector3()), u = new THREE.Vector3(0, 1, 0).applyQuaternion(pc.quaternion); m.position.set(p.x, -p.y, p.z); m.up.set(-u.x, u.y, -u.z).normalize(); m.up.set(u.x, -u.y, u.z).negate(); m.lookAt(p.x + d.x, -(p.y + d.y), p.z + d.z); m.fov = pc.fov; m.aspect = pc.aspect; m.near = .05; m.far = 40; if (pc.view) m.setViewOffset(1, 1, pc.view.offsetX / pc.view.fullWidth, -pc.view.offsetY / pc.view.fullHeight, 1, 1); m.updateMatrixWorld(); mirror.vp.value.multiplyMatrices(m.projectionMatrix, m.matrixWorldInverse);
-    this.hallFloor!.visible = false; this.ins.caps.show(false); mirror.on.value = 0; const cur = this.ins.tier, lo = this.ins.geos.lo; if (cur !== 'lo' && lo) for (const q of this.ins.nodes) q.mesh.geometry = lo.get(q.def.mesh)!; const rt = this.r.getRenderTarget(); this.r.setRenderTarget(this.mirRT); this.r.clear(); this.r.render(this.scene, m); this.r.setRenderTarget(rt); const g = this.ins.geos[cur]; if (cur !== 'lo' && g) for (const q of this.ins.nodes) q.mesh.geometry = g.get(q.def.mesh)!; this.hallFloor!.visible = true; this.ins.caps.show(true); mirror.on.value = 1;
+    this.hallFloor!.visible = false; this.ins.caps.show(false); mirror.on.value = 0; const lo = this.ins.geos.lo, keep = this.ins.nodes.map(q => q.mesh.geometry); if (lo) for (const q of this.ins.nodes) q.mesh.geometry = lo.get(q.def.mesh)!; const rt = this.r.getRenderTarget(); this.r.setRenderTarget(this.mirRT); this.r.clear(); this.r.render(this.scene, m); this.r.setRenderTarget(rt); this.ins.nodes.forEach((q, i) => { q.mesh.geometry = keep[i]; }); this.hallFloor!.visible = true; this.ins.caps.show(true); mirror.on.value = 1;
   }
   setShadow(size: number) { if (this.key.shadow.mapSize.x !== size) { this.key.shadow.mapSize.set(size, size); this.key.shadow.map?.dispose(); (this.key.shadow as { map: unknown }).map = null; this.key.shadow.needsUpdate = true; } }
 }

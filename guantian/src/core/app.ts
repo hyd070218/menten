@@ -29,7 +29,7 @@ export class App {
   }
   private finish = 'aged';
   /** 首屏之后按画质加载精细模型；失败时保留低模继续可用。 */
-  async loadDetail(on?: (f: number) => void) { const t = bestTier(QUALITY[store.get('quality')].tier); if (this.ins.tier === t) return; await this.ins.load(t, on); if (bestTier(QUALITY[store.get('quality')].tier) === t) { for (const k of ['mid', 'hi'] as const) if (k !== t) this.ins.releaseTier(k); } this.env.key.shadow.needsUpdate = true; this.dirty(); }
+  async loadDetail(on?: (f: number) => void) { const t = bestTier(QUALITY[store.get('quality')].tier); if (this.ins.tier === t) return; await this.ins.load(t, on); if (bestTier(QUALITY[store.get('quality')].tier) === t) { if (t === 'hi') void this.ins.preload('mid'); else this.ins.releaseTier('hi'); } this.env.key.shadow.needsUpdate = true; this.dirty(); }
   setQuality(id: QualityId) { const q = QUALITY[id]; this.pipe.setQuality(q); this.env.setShadow(q.shadow); this.env.reflect = q.reflect; this.dust.visible = id !== 'low'; this.pipe.adaptive = 1; this.dirty(); }
   switchEnv(id: EnvId) { this.snapshot(); this.env.use(id); this.env.grade(this.pipe); this.rig.farPlane = id === 'sky' ? 900 : 120; this.skyDirty = true; this.dirty(); }
   /** 截取当前画面，用于环境切换的交叉淡化。 */
@@ -51,7 +51,8 @@ export class App {
   }
   render() {
     this.pipe.shift = this.rig.shift; const p = this.pipe, cam = this.rig.cam, n = p.count; p.time = this.time; this.r.info.reset(); const max = this.maxAccum || p.q.accum;
-    if (n < max) { this.ins.caps.sync(); shared.uFrame.value = n; const cl = this.env.celestial; if (cl?.stars) { cl.stars.material.uniforms.uPx.value = this.dpr; cl.stars.material.uniforms.uT.value = this.time; cl.stars.material.uniforms.uZoom.value = Math.max(1, 30 / this.rig.persp.fov); } this.env.jitter(n, p.q.accum); if (n === 0 || n % 3 === 0) this.env.renderMirror(cam, p.w, p.h, n); this.r.shadowMap.needsUpdate = this.env.key.shadow.needsUpdate; p.sample(this.env.scene, cam, max); }
+    if (n < max) { this.ins.lod(n > 0, this.rig.persp.position, p.h / (2 * Math.tan(this.rig.persp.fov * Math.PI / 360))); this.ins.caps.sync(); shared.uFrame.value = n; const cl = this.env.celestial; if (cl?.stars) { cl.stars.material.uniforms.uPx.value = this.dpr; cl.stars.material.uniforms.uT.value = this.time; cl.stars.material.uniforms.uZoom.value = Math.max(1, 30 / this.rig.persp.fov); } this.env.jitter(n, p.q.accum); if (n === 0 || n % 3 === 0) this.env.renderMirror(cam, p.w, p.h, n); this.r.shadowMap.needsUpdate = this.env.key.shadow.needsUpdate; p.sample(this.env.scene, cam, max); }
+    this.env.celestial?.overlay.position.copy(this.rig.persp.position);            // 天球无穷远：辅助线随观察者平移，避免视差
     p.present(this.env.scene, cam, null); Lines.bindDepth(this.overlay, p.depth, p.w, p.h, this.dpr);
     const d = this.dust.material.uniforms, on = this.env.look.dust * (1 - this.env.research); d.uI.value = on; d.uT.value = this.time; d.uLP.value.copy(this.env.key.position); d.uLD.value.copy(this.env.key.target.position).sub(this.env.key.position).normalize(); d.uCos.value = Math.cos(this.env.key.angle * .9);
     this.r.autoClear = false; this.r.setRenderTarget(null); this.r.render(this.overlay, cam); this.r.autoClear = true; this.frames++;
