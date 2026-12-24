@@ -79,8 +79,8 @@ export class Pipeline {
   private free() { [this.rt, this.ao, this.aoB, this.vol, ...this.acc, this.dofRT, this.mask, ...this.bl].forEach(t => { if (t) { t.depthTexture?.dispose(); t.dispose(); } }); this.acc = []; this.bl = []; }
   private alloc() {
     this.free(); const { w, h } = this, hw = w >> 1, hh = h >> 1;
-    const depth = new THREE.DepthTexture(w, h, THREE.UnsignedIntType); depth.minFilter = depth.magFilter = THREE.NearestFilter;
-    this.rt = this.target(w, h, { samples: this.q.msaa, depthBuffer: true, depthTexture: depth }); this.ao = this.target(hw, hh, { type: THREE.UnsignedByteType }); this.aoB = this.target(hw, hh, { type: THREE.UnsignedByteType }); this.vol = this.target(hw, hh);
+    const depth = new THREE.DepthTexture(w, h, THREE.UnsignedInt248Type); depth.format = THREE.DepthStencilFormat; depth.minFilter = depth.magFilter = THREE.NearestFilter;
+    this.rt = this.target(w, h, { samples: this.q.msaa, depthBuffer: true, stencilBuffer: true, depthTexture: depth }); this.ao = this.target(hw, hh, { type: THREE.UnsignedByteType }); this.aoB = this.target(hw, hh, { type: THREE.UnsignedByteType }); this.vol = this.target(hw, hh);
     this.acc = [this.target(w, h), this.target(w, h)]; this.dofRT = this.target(w, h); this.mask = this.target(hw, hh, { type: THREE.UnsignedByteType, depthBuffer: true });
     let a = w >> 1, b = h >> 1; for (let i = 0; i < 6 && a > 6 && b > 6; i++) { this.bl.push(this.target(a, b)); a >>= 1; b >>= 1; } this.count = 0;
   }
@@ -102,7 +102,7 @@ export class Pipeline {
     const ao = this.q.ao > 0 && this.grade.ao > 0;
     if (ao) { const u = this.mAO.uniforms; set(this.mAO, w >> 1, h >> 1); u.uFrame.value = n; u.uSteps.value = n ? Math.max(4, this.q.ao >> 1) : this.q.ao >> 1; u.uProjY.value = cam.projectionMatrix.elements[5]; u.uOrtho.value = ortho; this.blit(this.mAO, this.ao); set(this.mAOB, w >> 1, h >> 1); this.mAOB.uniforms.tA.value = this.ao.texture; this.blit(this.mAOB, this.aoB); }
     const L = this.volLight, vol = this.q.vol > 0 && L && this.volStrength > 0 && L.shadow.map?.depthTexture && !ortho;
-    if (vol) { const u = this.mVol.uniforms; set(this.mVol, w >> 1, h >> 1); u.tS.value = L!.shadow.map!.depthTexture; u.uSM.value.copy(L!.shadow.matrix); u.uCamW.value.copy(cam.matrixWorld); u.uLP.value.setFromMatrixPosition(L!.matrixWorld); u.uLD.value.setFromMatrixPosition(L!.target.matrixWorld).sub(u.uLP.value).normalize(); u.uCone.value.set(Math.cos(L!.angle), Math.cos(L!.angle * .82)); u.uN.value = this.q.vol; u.uFrame.value = n; u.uCam.value.setFromMatrixPosition(cam.matrixWorld); this.blit(this.mVol, this.vol); }
+    if (vol) { const u = this.mVol.uniforms; set(this.mVol, w >> 1, h >> 1); u.tS.value = L!.shadow.map!.depthTexture; u.uSM.value.copy(L!.shadow.matrix); u.uCamW.value.copy(cam.matrixWorld); u.uLP.value.setFromMatrixPosition(L!.matrixWorld); u.uLD.value.setFromMatrixPosition(L!.target.matrixWorld).sub(u.uLP.value).normalize(); u.uCone.value.set(Math.cos(L!.angle * .62), Math.cos(L!.angle * .30)); u.uN.value = this.q.vol; u.uFrame.value = n; u.uCam.value.setFromMatrixPosition(cam.matrixWorld); this.blit(this.mVol, this.vol); }
     { const u = this.mAcc.uniforms; set(this.mAcc); u.tC.value = this.rt.texture; u.tA.value = this.aoB.texture; u.tV.value = this.vol.texture; u.tP.value = this.acc[n & 1].texture; u.uK.value = 1 / (n + 1); u.uAO.value = ao ? this.grade.ao : 0; u.uVS.value = vol ? this.volStrength : 0; u.uVC.value.copy(this.volColor); u.uHalf.value.set(w >> 1, h >> 1); this.blit(this.mAcc, this.acc[(n + 1) & 1]); }
     cam.setViewOffset(w, h, ox * w, oy * h, w, h); this.count = n + 1; return this.count;
   }

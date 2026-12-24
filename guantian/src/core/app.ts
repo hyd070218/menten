@@ -51,7 +51,7 @@ export class App {
   }
   render() {
     this.pipe.shift = this.rig.shift; const p = this.pipe, cam = this.rig.cam, n = p.count; p.time = this.time; this.r.info.reset(); const max = this.maxAccum || p.q.accum;
-    if (n < max) { shared.uFrame.value = n; const cl = this.env.celestial; if (cl?.stars) { cl.stars.material.uniforms.uPx.value = this.dpr; cl.stars.material.uniforms.uT.value = this.time; cl.stars.material.uniforms.uZoom.value = Math.max(1, 30 / this.rig.persp.fov); } this.env.jitter(n, p.q.accum); if (n === 0 || n % 3 === 0) this.env.renderMirror(cam, p.w, p.h, n); this.r.shadowMap.needsUpdate = this.env.key.shadow.needsUpdate; p.sample(this.env.scene, cam, max); }
+    if (n < max) { this.ins.caps.sync(); shared.uFrame.value = n; const cl = this.env.celestial; if (cl?.stars) { cl.stars.material.uniforms.uPx.value = this.dpr; cl.stars.material.uniforms.uT.value = this.time; cl.stars.material.uniforms.uZoom.value = Math.max(1, 30 / this.rig.persp.fov); } this.env.jitter(n, p.q.accum); if (n === 0 || n % 3 === 0) this.env.renderMirror(cam, p.w, p.h, n); this.r.shadowMap.needsUpdate = this.env.key.shadow.needsUpdate; p.sample(this.env.scene, cam, max); }
     p.present(this.env.scene, cam, null); Lines.bindDepth(this.overlay, p.depth, p.w, p.h, this.dpr);
     const d = this.dust.material.uniforms, on = this.env.look.dust * (1 - this.env.research); d.uI.value = on; d.uT.value = this.time; d.uLP.value.copy(this.env.key.position); d.uLD.value.copy(this.env.key.target.position).sub(this.env.key.position).normalize(); d.uCos.value = Math.cos(this.env.key.angle * .9);
     this.r.autoClear = false; this.r.setRenderTarget(null); this.r.render(this.overlay, cam); this.r.autoClear = true; this.frames++;

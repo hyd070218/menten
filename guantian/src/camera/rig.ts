@@ -24,7 +24,9 @@ export class Rig {
   setFov(f: number) { this.g.fov = clamp(f, .6, 75); }
   goto(s: Partial<Shot>, d = 1.5, done?: () => void) { const a: Shot = { target: this.target.clone(), theta: this.theta, phi: this.phi, radius: this.radius, fov: this.fov }; let th = s.theta ?? a.theta; th = a.theta + Math.atan2(Math.sin(th - a.theta), Math.cos(th - a.theta)); const b: Shot = { target: (s.target ?? a.target).clone(), theta: th, phi: clamp(s.phi ?? a.phi, .02, 3.05), radius: clamp(s.radius ?? a.radius, this.minR, this.maxR), fov: s.fov ?? a.fov }; this.vel.th = this.vel.ph = 0; if (d <= 0) { this.apply(b); this.fly = null; done?.(); return; } this.fly = { a, b, t: 0, d, done }; }
   private apply(s: Shot) { this.target.copy(s.target); this.theta = s.theta; this.phi = s.phi; this.radius = s.radius; this.fov = s.fov ?? this.fov; this.g.target.copy(s.target); this.g.theta = s.theta; this.g.phi = s.phi; this.g.radius = s.radius; this.g.fov = this.fov; }
-  home(d = 1.6) { this.goto({ ...HOME, radius: HOME.radius * this.fit }, d); }
+  /** 默认构图：横屏按高度取景；竖屏后退并加大视角，保证整座仪器入画。 */
+  homeShot(): Shot & { fov: number } { const a = this.w / this.h; if (a >= 1.15) return { ...HOME, fov: 30 }; const r = 9.3; return { ...HOME, target: HOME.target.clone().setY(1.6), radius: r, fov: Math.min(64, 2 * Math.atan(2.22 / (r * a)) * 180 / Math.PI) }; }
+  home(d = 1.6) { this.goto(this.homeShot(), d); }
   shot(): Shot { return { target: this.target.clone(), theta: this.theta, phi: this.phi, radius: this.radius, fov: this.fov }; }
   /** 取景至包围盒：dir 为期望视向（自目标指向相机）。 */
   frame(b: THREE.Box3, dir?: THREE.Vector3, d = 1.3, pad = 1.25) { const c = b.getCenter(new THREE.Vector3()), r = Math.max(b.getSize(new THREE.Vector3()).length() / 2, .018), s: Partial<Shot> = { target: c, radius: r * pad / Math.sin(Math.min(this.persp.fov, 34) * Math.PI / 360) * Math.min(this.fit, 1.9), fov: 30 }; if (dir) { const q = new THREE.Spherical().setFromVector3(dir); s.theta = q.theta; s.phi = q.phi; } this.goto(s, d); }

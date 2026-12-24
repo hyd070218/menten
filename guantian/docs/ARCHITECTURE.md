@@ -46,7 +46,7 @@ root
 ## 运行时（src）
 
 - `core/pipeline.ts`：MSAA 场景 → GTAO → 体积光 → 时间累积 → 景深 → 泛光 → 描边、ACES。画面静止时抖动相机与光源并累积 10–72 帧，之后停止重绘场景。
-- `materials/bronze.ts`：青铜着色器。剖切不用模板缓冲：看到实体背面，就说明视线穿过了剖切口，于是把该像素改画成剖切面上的一点并写入深度。透明用随机丢弃实现，不需要排序，累积后收敛。
+- `materials/bronze.ts`：青铜着色器。剖切封口见 `models/caps.ts`：逐零件用模板缓冲统计正反面，只在剖切面真正位于实体之内的地方绘制剖面线。透明用随机丢弃实现，不需要排序，累积后收敛。
 - `mechanics/kinematics.ts`：不依赖 DOM 和 Three.js 的纯运动学，可单独测试。
 - `scene/environment.ts`：三种环境；环境反射由发光面板房间实时烘焙，没有外部 HDR 文件。
 - `interaction/`：BVH 拾取、触控、测量、观测。`animation/`：片头、分解、剖切。`audio/`：实时合成。`ui/`：原生 DOM，无框架。

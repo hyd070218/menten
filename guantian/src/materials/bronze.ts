@@ -3,7 +3,7 @@ import * as THREE from 'three';
  * 古铜材质。
  * 物理分层：深褐氧化铜基底 → 棱边与手触处磨亮 → 凹处、朝天面与积水流痕生出铜绿 → 刻槽积尘。
  * 遮罩来自建模阶段逐顶点烘焙：R 环境遮蔽，G 凹槽，B 凸棱磨损；细节由三平面贴图补足。
- * 同一着色器还负责：剖切（背面即封口，附剖面线）、随机透明（无须排序，静止时累积收敛）、选中微光。
+ * 同一着色器还负责：剖切裁除（封口见 models/caps.ts）、随机透明（无须排序，静止时累积收敛）、选中微光。
  */
 export const shared = {
   uMasks: { value: null as THREE.Texture | null }, uDetailN: { value: null as THREE.Texture | null },
@@ -19,7 +19,7 @@ varying vec4 vMask; varying vec3 vOP; varying vec3 vON; varying vec3 vWP;
 uniform sampler2D uMasks, uDetailN; uniform float uFrame, uPatina, uPolish, uResearch, uDust, uMicro;
 uniform float pSeed, pPatina, pRough, pOpacity, pGlow, pScale, pSculpt; uniform vec3 pTone, pGlowColor; uniform mat3 normalMatrix;
 #ifdef SECTION
-uniform vec4 uClip; uniform float uCapScale; uniform float pClipOn, pHatch; uniform vec3 pCap; uniform mat4 projectionMatrix;
+uniform vec4 uClip; uniform float pClipOn; uniform vec3 pCap;
 #endif
 vec3 gRough; float gAO; float gCav;
 float ign(vec2 p){ return fract(52.9829189*fract(dot(p, vec2(.06711056,.00583715)))); }
@@ -44,22 +44,9 @@ export function makeBronze(o: BronzeOpts = {}): THREE.MeshStandardMaterial {
     s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>' + FRAG_PARS)
       .replace('#include <clipping_planes_fragment>', /* glsl */`
 #ifdef SECTION
-  gl_FragDepth = gl_FragCoord.z;
   if(pClipOn>.5){
     if(dot(uClip.xyz,vWP)-uClip.w>0.) discard;
-    if(!gl_FrontFacing){                                              // 看见背面 = 视线穿过剖切口进入实体：在剖切面上绘制封口
-      vec3 rd = isOrthographic ? -vec3(viewMatrix[0][2],viewMatrix[1][2],viewMatrix[2][2]) : normalize(vWP-cameraPosition);
-      float dn=dot(uClip.xyz,rd); if(abs(dn)<1e-5) discard;
-      float t=(dot(uClip.xyz,vWP)-uClip.w)/dn; vec3 q=vWP-rd*t;
-      vec4 cp=projectionMatrix*viewMatrix*vec4(q,1.); gl_FragDepth=clamp(cp.z/cp.w*.5+.5,0.,1.);
-      vec3 ax=normalize(abs(uClip.y)<.9?cross(uClip.xyz,vec3(0,1,0)):cross(uClip.xyz,vec3(1,0,0))), ay=cross(uClip.xyz,ax);
-      vec2 g=vec2(dot(q,ax),dot(q,ay)); float a=pHatch; float h=(g.x*cos(a)+g.y*sin(a))*uCapScale; float fw=fwidth(h);
-      float ln=1.-smoothstep(.07,.07+max(fw*1.2,.001),abs(fract(h)-.5)); ln=mix(ln,.13,smoothstep(.35,.8,fw));
-      vec4 tx=tri(uMasks,q*2.3+pSeed,vec3(.3333)); vec3 c=pCap*(.86+.28*tx.r)*(1.+.12*(tx.b-.3));
-      c=mix(c,c*.30,ln*.85); c+=pGlowColor*pGlow*.18;
-      if(pOpacity<.999 && ign(gl_FragCoord.xy+uFrame*5.588238)>pOpacity) discard;
-      gl_FragColor=vec4(c*.52,1.); return;
-    }
+    if(!gl_FrontFacing){ gl_FragColor=vec4(pCap*.40,1.); return; }       // 正常情况下被封口遮住；仅作网格微隙的兜底
   }
 #endif
   if(pOpacity<.999 && ign(gl_FragCoord.xy+uFrame*5.588238)>pOpacity) discard;`)
@@ -77,7 +64,7 @@ export function makeBronze(o: BronzeOpts = {}): THREE.MeshStandardMaterial {
   // —— 铜绿：凹处、遮蔽处、朝天积水面更厚；磨亮处更薄 ——
   float field=mA.r*.66+mB.r*.34;
   float expo=(1.-gCav)*.42+smoothstep(.0,.9,1.-gAO)*.30+max(wN.y,0.)*.12+(mA.a-.5)*.16-wear*.5;
-  float drive=.555+(field-.5)*.60+expo+pPatina+uPatina;
+  float drive=.578+(field-.5)*.60+expo+pPatina+uPatina;
   float pat=smoothstep(.66,.98,drive+(mB.r-.5)*.10); float film=smoothstep(.34,.80,drive);
   pat*=1.-rub*.85; film*=1.-rub*.7;
   // —— 积尘 ——
@@ -86,7 +73,7 @@ export function makeBronze(o: BronzeOpts = {}): THREE.MeshStandardMaterial {
   vec3 cBase=mix(vec3(.100,.070,.044),vec3(.186,.129,.080),mB.r*.55+mA.a*.45)*pTone;
   vec3 cFilm=mix(vec3(.072,.069,.050),vec3(.098,.108,.084),mB.a);
   vec3 cRub=mix(vec3(.530,.375,.205),vec3(.660,.490,.290),mB.a);
-  vec3 cPat=mix(vec3(.052,.092,.077),vec3(.158,.238,.198),smoothstep(.25,.85,mB.r*.55+mC.r*.45)); cPat=mix(cPat,vec3(.235,.300,.258),smoothstep(.72,1.,mB.a)*.30);
+  vec3 cPat=mix(vec3(.054,.088,.067),vec3(.160,.222,.172),smoothstep(.25,.85,mB.r*.55+mC.r*.45)); cPat=mix(cPat,vec3(.238,.290,.236),smoothstep(.72,1.,mB.a)*.30);
   vec3 alb=mix(cBase,cFilm,film*.70); alb=mix(alb,cPat,pat*.86); alb=mix(alb,cRub,rub*(.80-.25*pat));
   alb=mix(alb,vec3(.052,.043,.031),dust*.72); alb*=1.-.35*mC.g*near;
   diffuseColor.rgb=alb;

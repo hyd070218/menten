@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { NODES, POLAR, CENTER, PHI, loadTier, type NodeDef, type Tier } from './loader';
 import { makeBronze, setSection } from '../materials/bronze';
 import { PARTS, PART_BY_ID, type Part, type SysId } from '../data/parts';
+import { Caps } from './caps';
 import { Mechanism } from '../mechanics/kinematics';
 /** 分解规则：每个节点在各层级上的位移（在其所属坐标系内，随关节一起转动）。 */
 type Step = [stage: number, x: number, y: number, z: number];
@@ -37,10 +38,10 @@ export class Instrument {
   private sys: Record<'liuhe' | 'sanchen' | 'siyou', THREE.Group> = { liuhe: new THREE.Group(), sanchen: new THREE.Group(), siyou: new THREE.Group() };
   private lift = new THREE.Group(); private polar = new THREE.Group(); private world = new THREE.Group(); jSan = new THREE.Group(); jSi = new THREE.Group(); jTube = new THREE.Group();
   geos: Partial<Record<Tier, Map<string, THREE.BufferGeometry>>> = {}; tier: Tier = 'lo'; explode = 0; local: Record<string, number> = { support: 0, liuhe: 0, sanchen: 0, siyou: 0 };
-  hidden = new Set<string>(); private fade = new Map<PNode, number>(); section = false; sectionPart: string | null = null; version = 0;
+  hidden = new Set<string>(); private fade = new Map<PNode, number>(); caps = new Caps(this); section = false; sectionPart: string | null = null; version = 0;
   constructor() {
     this.root.name = 'instrument'; this.polar.matrixAutoUpdate = false; this.polar.matrix.copy(POLAR); this.world.position.copy(CENTER);
-    this.root.add(this.lift); this.lift.add(this.world, this.polar); this.polar.add(this.sys.liuhe, this.sys.sanchen, this.sys.siyou); this.sys.sanchen.add(this.jSan); this.sys.siyou.add(this.jSi); this.jSi.add(this.jTube);
+    this.root.add(this.lift, this.caps.group); this.lift.add(this.world, this.polar); this.polar.add(this.sys.liuhe, this.sys.sanchen, this.sys.siyou); this.sys.sanchen.add(this.jSan); this.sys.siyou.add(this.jSi); this.jSi.add(this.jTube);
     const H: Record<string, number> = { liuhe: .785, sanchen: 2.356, siyou: .35, support: 1.15, base: 1.92 };
     NODES.forEach((d, i) => {
       const part = PARTS.find(p => p.nodes.test(d.id)); if (!part) throw new Error('零件库缺少节点 ' + d.id);
@@ -72,7 +73,7 @@ export class Instrument {
     let ch = false; for (const n of this.nodes) { const t = this.hidden.has(n.part.id) ? 0 : want(n); let o = this.fade.get(n) ?? 1; if (Math.abs(o - t) > .002) { o += (t - o) * Math.min(1, dt * 9); if (Math.abs(o - t) < .01) o = t; ch = true; } this.fade.set(n, o); n.opacity = o; const u = n.mat.userData.u; if (u.pOpacity.value !== o) { u.pOpacity.value = o; ch = true; } const v = o > .015; if (n.obj.visible !== v) { n.obj.visible = v; ch = true; } n.mesh.castShadow = o > .5; }
     return ch;
   }
-  setSection(on: boolean, part: string | null = null) { this.section = on; this.sectionPart = part; for (const n of this.nodes) { setSection(n.mat, on); n.mat.userData.u.pClipOn.value = !part || n.part.id === part ? 1 : 0; } }
+  setSection(on: boolean, part: string | null = null) { this.section = on; this.sectionPart = part; for (const n of this.nodes) { setSection(n.mat, on); n.mat.userData.u.pClipOn.value = !part || n.part.id === part ? 1 : 0; } this.caps.set(on); }
   pickables() { return this.nodes.filter(n => n.obj.visible && n.opacity > .35).map(n => n.mesh); }
   /** 零件当前世界包围盒。 */
   bounds(id: string | null, out = new THREE.Box3()): THREE.Box3 { out.makeEmpty(); const b = new THREE.Box3(); for (const n of id ? this.byPart.get(id) ?? [] : this.nodes.filter(n => n.obj.visible && n.part.sys !== 'base' || n.def.id === 'base.frame')) { if (!n.mesh.geometry?.boundingBox) continue; b.copy(n.mesh.geometry.boundingBox).applyMatrix4(n.mesh.matrixWorld); out.union(b); } return out; }
