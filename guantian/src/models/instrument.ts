@@ -56,8 +56,8 @@ export class Instrument {
   async load(t: Tier, p?: (f: number) => void) { if (!this.geos[t]) this.geos[t] = await loadTier(t, p); this.useTier(t); }
   useTier(t: Tier) { const g = this.geos[t]; if (!g) return; this.tier = t; for (const n of this.nodes) { n.mesh.geometry = g.get(n.def.mesh)!; if (this.geos.lo) n.shadow.geometry = this.geos.lo.get(n.def.mesh)!; } this.version++; }
   /** 运动中按每米所占像素选用精度；静止累积时（still）一律使用当前最高档。 */
-  lod(still: boolean, cam: THREE.Vector3, pxPerRad: number) {
-    const top = this.geos[this.tier]; if (!top) return; const c = new THREE.Vector3(); for (const n of this.nodes) { const g = top.get(n.def.mesh)!; let pick = g; if (!still && this.tier !== 'lo') { const s = g.boundingSphere!; c.copy(s.center).applyMatrix4(n.mesh.matrixWorld); const ppm = pxPerRad / Math.max(c.distanceTo(cam) - s.radius * .8, .02); const t: Tier = ppm > 900 ? this.tier : ppm > 165 ? (this.geos.mid ? 'mid' : this.tier) : 'lo'; pick = this.geos[t]?.get(n.def.mesh) ?? g; } if (n.mesh.geometry !== pick) n.mesh.geometry = pick; }
+  lod(still: boolean, cam: THREE.Vector3, pxPerRad: number, econ = false) {
+    const top = this.geos[this.tier]; if (!top) return; const c = new THREE.Vector3(); for (const n of this.nodes) { const g = top.get(n.def.mesh)!; let pick = g; if ((!still || econ) && this.tier !== 'lo') { const s = g.boundingSphere!; c.copy(s.center).applyMatrix4(n.mesh.matrixWorld); const ppm = pxPerRad / Math.max(c.distanceTo(cam) - s.radius * .8, .02); const t: Tier = ppm > 900 ? this.tier : ppm > (econ ? 210 : 165) ? (this.geos.mid ? 'mid' : this.tier) : 'lo'; pick = this.geos[t]?.get(n.def.mesh) ?? g; } if (n.mesh.geometry !== pick) n.mesh.geometry = pick; }
   }
   /** 后台取得中档几何，供运动时使用；失败不影响使用。 */
   async preload(t: Tier) { if (this.geos[t]) return; try { const g = await loadTier(t); this.geos[t] = g; } catch { /* 忽略 */ } }

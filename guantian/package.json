@@ -12,7 +12,8 @@
     "test:e2e": "node tests/e2e/run.mjs",
     "model": "bash scripts/modeling/build_all.sh",
     "pack:models": "node scripts/generation/pack-models.mjs",
-    "pack:offline": "node scripts/generation/pack-offline.mjs"
+    "pack:offline": "node scripts/generation/pack-offline.mjs",
+    "pack:text": "node scripts/generation/pack-text.mjs"
   },
   "engines": {
     "node": ">=20"

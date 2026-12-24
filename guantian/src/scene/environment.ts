@@ -40,8 +40,10 @@ export class Environment {
       void main(){ float r=length(w.xz); vec3 bg=vec3(.043,.049,.052); vec3 c=mix(vec3(.150,.160,.165),bg,smoothstep(.8,9.5,r)); float k=smoothstep(9.,1.5,r); c+=vec3(.20,.21,.21)*g(w.xz,1.,.004)*k*.55+vec3(.16,.17,.17)*g(w.xz,.1,.0012)*k*.20*smoothstep(5.5,1.,r); float sh=getShadowMask(); c*=mix(.42,1.,sh); c*=mix(.55,1.,smoothstep(.0,1.7,max(abs(w.x),abs(w.z)))); gl_FragColor=vec4(c,1.); }` }));
     f.name = 'labfloor'; f.receiveShadow = true; G.add(f); const d = new THREE.Mesh(new THREE.SphereGeometry(60, 48, 24), new THREE.ShaderMaterial({ side: THREE.BackSide, depthWrite: false, vertexShader: 'varying vec3 d; void main(){ d=position; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.); }', fragmentShader: 'varying vec3 d; void main(){ float h=normalize(d).y; vec3 c=mix(vec3(.043,.049,.052),vec3(.105,.114,.118),exp(-pow((h-.16)*3.4,2.))); gl_FragColor=vec4(c,1.); }' })); G.add(d); return G;
   }
+  /** 预先建好某个环境（隐藏），使首次切换不卡顿。 */
+  prepare(id: EnvId): THREE.Group { this.envMap(id); if (!this.groups[id]) { const g = this.groups[id] = this.build(id); g.traverse(o => { if (o.castShadow) o.layers.enable(SHADOW_LAYER); }); g.visible = false; this.scene.add(g); } return this.groups[id]!; }
   use(id: EnvId) {
-    if (!this.groups[id]) { const g = this.groups[id] = this.build(id); g.traverse(o => { if (o.castShadow) o.layers.enable(SHADOW_LAYER); }); this.scene.add(g); }
+    this.prepare(id);
     for (const k in this.groups) this.groups[k as EnvId]!.visible = k === id; if (this.celestial) this.celestial.group.visible = id === 'sky'; this.cur = id; this.scene.environment = this.envMap(id); this.look = structuredClone(LOOK[id]); this.applyLook();
   }
   setResearch(on: boolean) { this.researchTo = on ? 1 : 0; }

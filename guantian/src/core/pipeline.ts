@@ -15,12 +15,12 @@ vec3 vp(vec2 u, float d){ vec4 q=uInvP*vec4(vec3(u,d)*2.-1.,1.); return q.xyz/q.
 vec3 vpos(vec2 u){ return vp(u, texture(tDepth,u).r); }
 float ign(vec2 p){ return fract(52.9829189*fract(dot(p,vec2(.06711056,.00583715)))); }`;
 
-export interface QualityCfg { scale: number; msaa: number; ao: number; vol: number; bloom: boolean; accum: number; shadow: number; reflect: boolean; tier: 'lo' | 'mid' | 'hi'; maxDpr: number }
+export interface QualityCfg { scale: number; msaa: number; ao: number; vol: number; bloom: boolean; accum: number; shadow: number; reflect: boolean; tier: 'lo' | 'mid' | 'hi'; maxDpr: number; /** 内部渲染像素上限，防止高分屏显存超限 */ maxPx: number }
 export const QUALITY: Record<string, QualityCfg> = {
-  low:    { scale: .8, msaa: 0, ao: 0, vol: 0,  bloom: false, accum: 10, shadow: 1024, reflect: false, tier: 'lo',  maxDpr: 1.25 },
-  medium: { scale: 1,  msaa: 2, ao: 6, vol: 0,  bloom: true,  accum: 20, shadow: 2048, reflect: false, tier: 'mid', maxDpr: 1.5 },
-  high:   { scale: 1,  msaa: 4, ao: 10, vol: 18, bloom: true, accum: 40, shadow: 2048, reflect: true,  tier: 'hi',  maxDpr: 2 },
-  ultra:  { scale: 1,  msaa: 4, ao: 16, vol: 30, bloom: true, accum: 72, shadow: 4096, reflect: true,  tier: 'hi',  maxDpr: 2.5 },
+  low:    { scale: .8, msaa: 0, ao: 0, vol: 0,  bloom: false, accum: 10, shadow: 1024, reflect: false, tier: 'mid', maxDpr: 1.5, maxPx: 1.5e6 },
+  medium: { scale: 1,  msaa: 2, ao: 6, vol: 0,  bloom: true,  accum: 20, shadow: 2048, reflect: false, tier: 'mid', maxDpr: 1.75, maxPx: 2.6e6 },
+  high:   { scale: 1,  msaa: 4, ao: 10, vol: 18, bloom: true, accum: 40, shadow: 2048, reflect: true,  tier: 'hi',  maxDpr: 2, maxPx: 4.8e6 },
+  ultra:  { scale: 1,  msaa: 4, ao: 16, vol: 30, bloom: true, accum: 72, shadow: 4096, reflect: true,  tier: 'hi',  maxDpr: 2.5, maxPx: 8.6e6 },
 };
 export interface Grade { exposure: number; contrast: number; saturation: number; vignette: number; bloom: number; lift: THREE.Color; gain: THREE.Color; ao: number; grain: number }
 
@@ -81,12 +81,14 @@ export class Pipeline {
     this.free(); const { w, h } = this, hw = w >> 1, hh = h >> 1;
     const depth = new THREE.DepthTexture(w, h, THREE.UnsignedInt248Type); depth.format = THREE.DepthStencilFormat; depth.minFilter = depth.magFilter = THREE.NearestFilter;
     this.rt = this.target(w, h, { samples: this.q.msaa, depthBuffer: true, stencilBuffer: true, depthTexture: depth }); this.ao = this.target(hw, hh, { type: THREE.UnsignedByteType }); this.aoB = this.target(hw, hh, { type: THREE.UnsignedByteType }); this.vol = this.target(hw, hh);
-    this.acc = [this.target(w, h), this.target(w, h)]; this.dofRT = this.target(w, h); this.mask = this.target(hw, hh, { type: THREE.UnsignedByteType, depthBuffer: true });
+    this.acc = [this.target(w, h), this.target(w, h)]; this.dofRT = this.target(2, 2); this.mask = this.target(hw, hh, { type: THREE.UnsignedByteType, depthBuffer: true });
     let a = w >> 1, b = h >> 1; for (let i = 0; i < 6 && a > 6 && b > 6; i++) { this.bl.push(this.target(a, b)); a >>= 1; b >>= 1; } this.count = 0;
   }
   setQuality(q: QualityCfg) { this.q = q; this.alloc(); }
   setSize(w: number, h: number) { w = Math.max(2, Math.round(w)); h = Math.max(2, Math.round(h)); if (w === this.w && h === this.h) return; this.w = w; this.h = h; this.alloc(); }
   invalidate() { this.count = 0; }
+  /** 微小变化（如实时星空缓移）：不清空累积，只让新采样逐步替换旧采样，画面不闪。 */
+  soften(keep = 10) { this.count = Math.min(this.count, keep); }
   get converged() { return this.count >= this.q.accum; }
   private blit(m: THREE.RawShaderMaterial, t: THREE.WebGLRenderTarget | null) { this.quad.material = m; this.r.setRenderTarget(t); this.r.render(this.qs, this.qc); }
   get accumulated() { return this.acc[this.count & 1]; }
@@ -115,7 +117,7 @@ export class Pipeline {
   /** 输出到屏幕或目标。 */
   present(scene: THREE.Scene, cam: THREE.PerspectiveCamera | THREE.OrthographicCamera, out: THREE.WebGLRenderTarget | null = null) {
     const { w, h, grade: g } = this; let src = this.acc[this.count & 1].texture; this.renderMask(scene, cam);
-    if (this.dof.on) { const u = this.mDof.uniforms; u.tDepth.value = this.rt.depthTexture; u.uInvP.value.copy(cam.projectionMatrixInverse); u.uRes.value.set(w, h); u.tC.value = src; u.uFocus.value = this.dof.focus; u.uAp.value = this.dof.aperture; this.blit(this.mDof, this.dofRT); src = this.dofRT.texture; }
+    if (this.dof.on) { if (this.dofRT.width !== w || this.dofRT.height !== h) this.dofRT.setSize(w, h); const u = this.mDof.uniforms; u.tDepth.value = this.rt.depthTexture; u.uInvP.value.copy(cam.projectionMatrixInverse); u.uRes.value.set(w, h); u.tC.value = src; u.uFocus.value = this.dof.focus; u.uAp.value = this.dof.aperture; this.blit(this.mDof, this.dofRT); src = this.dofRT.texture; }
     const bloom = this.q.bloom && g.bloom > 0 && this.bl.length > 1;
     if (bloom) { let t = src, a = w, b = h; this.bl.forEach((k, i) => { this.mDown.uniforms.tC.value = t; this.mDown.uniforms.e.value.set(1 / a, 1 / b); this.mDown.uniforms.uFirst.value = i ? 0 : 1; this.blit(this.mDown, k); t = k.texture; a = k.width; b = k.height; }); const ac = this.r.autoClear; this.r.autoClear = false; for (let i = this.bl.length - 1; i > 0; i--) { this.mUp.uniforms.tC.value = this.bl[i].texture; this.mUp.uniforms.e.value.set(1 / this.bl[i].width, 1 / this.bl[i].height); this.blit(this.mUp, this.bl[i - 1]); } this.r.autoClear = ac; }
     const u = this.mOut.uniforms; u.tC.value = src; u.tB.value = this.bl[0]?.texture ?? null; u.tM.value = this.mask.texture; u.uRes.value.set(w, h); u.uExp.value = g.exposure; u.uCon.value = g.contrast; u.uSat.value = g.saturation; u.uVig.value = this.transparent ? 0 : g.vignette; u.uBl.value = bloom && !this.transparent ? g.bloom : 0; u.uGrain.value = this.transparent ? 0 : g.grain; u.uT.value = this.time % 10; u.uFade.value = this.fade; u.uTr.value = this.transparent; u.uLift.value.copy(g.lift); u.uGain.value.copy(g.gain);

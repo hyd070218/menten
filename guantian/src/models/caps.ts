@@ -22,6 +22,8 @@ export class Caps {
       const quad = new THREE.Mesh(g, mat); quad.renderOrder = order + 1; quad.frustumCulled = false; quad.onAfterRender = r => r.clearStencil(); this.group.add(quad); this.items.push({ nodes, a, quad, part });
     }
   }
+  /** 提前建好封口网格（隐藏），供着色器预编译。 */
+  prepare() { if (!this.built) this.build(); this.show(true); return this.group; }
   set(on: boolean) { if (on && !this.built) this.build(); this.on = on; this.show(true); }
   /** 倒影通道没有模板缓冲，期间须隐藏。 */
   show(v: boolean) { if (!this.built) return; this.group.visible = this.on && v; for (const i of this.items) { const act = this.on && v && (!this.ins.sectionPart || this.ins.sectionPart === i.part) && i.nodes.some(n => n.obj.visible); i.quad.visible = act; for (const m of i.a) m.visible = act; } }

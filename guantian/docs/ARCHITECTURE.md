@@ -21,7 +21,7 @@ dimensions.json / inscriptions.json        ← 尺寸与铭文的唯一来源
 | `export.py` + `generation/pack-models.mjs` | 装配、三档 GLB（Meshopt 压缩） |
 | `preview.py` | Blender Cycles 离线预览（可选，需 `pip install bpy`） |
 
-LOD：`lo` 首屏（2.3 MB）、`mid`（8.4 MB）、`hi`（20.8 MB）。环体的低档由参数控制刻度细分生成，而不是事后减面。
+LOD：`lo` 首屏（2.3 MB）、`mid`（8.4 MB）、`hi`（20.7 MB），依次载入。运动时按每米所占像素逐零件选用，静止累积时换回最高档；阴影与地面倒影始终用 `lo`。环体的低档由参数控制刻度细分生成，而不是事后减面。
 
 ## 坐标系与运动关系
 
@@ -45,7 +45,7 @@ root
 
 ## 运行时（src）
 
-- `core/pipeline.ts`：MSAA 场景 → GTAO → 体积光 → 时间累积 → 景深 → 泛光 → 描边、ACES。画面静止时抖动相机与光源并累积 10–72 帧，之后停止重绘场景。
+- `core/pipeline.ts`：MSAA 场景 → GTAO → 体积光 → 时间累积 → 景深 → 泛光 → 描边、ACES。画面静止时抖动相机与光源并累积 10–72 帧，之后停止重绘场景。实时星空的缓慢移动用 `soften()` 渐次替换旧采样，不重新开始累积。
 - `materials/bronze.ts`：青铜着色器。剖切封口见 `models/caps.ts`：逐零件用模板缓冲统计正反面，只在剖切面真正位于实体之内的地方绘制剖面线。透明用随机丢弃实现，不需要排序，累积后收敛。
 - `mechanics/kinematics.ts`：不依赖 DOM 和 Three.js 的纯运动学，可单独测试。
 - `scene/environment.ts`：三种环境；环境反射由发光面板房间实时烘焙，没有外部 HDR 文件。
